@@ -1,3 +1,6 @@
+pub mod cua;
+
+use crate::browser::cua::{normalize_browser_preference, CliCuaRunner, CuaRunner};
 use crate::error::{AppError, AppResult};
 use crate::security::redaction::SecretRedactor;
 use chrono::Utc;
@@ -23,6 +26,8 @@ pub struct BrowserCommand {
     pub url: Option<String>,
     pub instruction: String,
     pub raw_input: String,
+    #[serde(default)]
+    pub browser: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +108,8 @@ pub struct BrowserActionRecord {
 pub struct BrowserSessionSnapshot {
     pub session_id: String,
     pub conversation_id: String,
+    pub browser_name: Option<String>,
+    pub driver_backend: String,
     pub current_url: Option<String>,
     pub page_title: String,
     pub http_status: Option<u16>,
@@ -126,9 +133,25 @@ pub struct BrowserSessionSnapshot {
 }
 
 #[derive(Debug, Clone)]
+struct CuaBrowserBinding {
+    cua_session: String,
+    pid: u64,
+    window_id: u64,
+    target_id: String,
+    tab_id: String,
+    browser_kind: String,
+    browser_display: String,
+}
+
+#[derive(Debug, Clone)]
 struct BrowserSession {
     session_id: String,
     conversation_id: String,
+    preferred_browser: Option<String>,
+    browser_name: Option<String>,
+    driver_backend: String,
+    cua_binding: Option<CuaBrowserBinding>,
+    prev_ref_labels: HashMap<String, (String, String)>,
     current_url: Option<String>,
     page_title: String,
     http_status: Option<u16>,
@@ -159,6 +182,11 @@ impl BrowserSession {
         Self {
             session_id: Uuid::new_v4().to_string(),
             conversation_id: conversation_id.to_string(),
+            preferred_browser: None,
+            browser_name: None,
+            driver_backend: "cua-driver".to_string(),
+            cua_binding: None,
+            prev_ref_labels: HashMap::new(),
             current_url: None,
             page_title: String::new(),
             http_status: None,
@@ -207,6 +235,8 @@ impl BrowserSession {
         BrowserSessionSnapshot {
             session_id: self.session_id.clone(),
             conversation_id: self.conversation_id.clone(),
+            browser_name: self.browser_name.clone(),
+            driver_backend: self.driver_backend.clone(),
             current_url: self.current_url.clone(),
             page_title: self.page_title.clone(),
             http_status: self.http_status,
@@ -277,7 +307,7 @@ pub fn parse_browser_command(input: &str) -> Option<BrowserCommand> {
 
     let before_cmd = trimmed[..m.start()].trim();
     let after_cmd = trimmed[m.end()..].trim();
-    let after_clean = after_cmd
+    let mut after_clean = after_cmd
         .trim_start_matches(|c: char| c == '+' || c == ':' || c == '-' || c.is_whitespace())
         .trim();
 
@@ -286,10 +316,29 @@ pub fn parse_browser_command(input: &str) -> Option<BrowserCommand> {
             url: None,
             instruction: String::new(),
             raw_input: trimmed.to_string(),
+            browser: None,
         });
     }
 
-    // 1. Check if the first token after /browser is a URL or domain
+    // 0. Check if the first token after /browser names a specific device browser (brave, chrome, edge, etc.)
+    let mut chosen_browser: Option<String> = None;
+    if !after_clean.is_empty() {
+        let mut b_parts = after_clean.splitn(2, char::is_whitespace);
+        let first_tok = b_parts.next().unwrap_or("").trim();
+        if let Some(norm_b) = normalize_browser_preference(first_tok) {
+            if norm_b != "auto" {
+                chosen_browser = Some(norm_b.to_string());
+            }
+            after_clean = b_parts
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(|c: char| c == '+' || c == ':' || c.is_whitespace())
+                .trim();
+        }
+    }
+
+    // 1. Check if the next token after /browser is a URL or domain
     if !after_clean.is_empty() {
         let mut parts = after_clean.splitn(2, char::is_whitespace);
         let first_token = parts.next().unwrap_or("").trim();
@@ -313,6 +362,7 @@ pub fn parse_browser_command(input: &str) -> Option<BrowserCommand> {
                 url: Some(normalized_url),
                 instruction,
                 raw_input: trimmed.to_string(),
+                browser: chosen_browser,
             });
         }
     }
@@ -334,16 +384,18 @@ pub fn parse_browser_command(input: &str) -> Option<BrowserCommand> {
                     url: Some(parsed.to_string()),
                     instruction: combined,
                     raw_input: trimmed.to_string(),
+                    browser: chosen_browser,
                 });
             }
         }
     }
 
-    // 3. /browser command continuing on the active session without a new URL
+    // 3. /browser command continuing on the active session or running a direct search/task
     Some(BrowserCommand {
         url: None,
         instruction: combined,
         raw_input: trimmed.to_string(),
+        browser: chosen_browser,
     })
 }
 
@@ -402,10 +454,25 @@ pub struct BrowserManager {
     redactor: Arc<SecretRedactor>,
     sessions: Mutex<HashMap<String, BrowserSession>>,
     client: reqwest::Client,
+    cua: Option<Arc<dyn CuaRunner>>,
 }
 
 impl BrowserManager {
     pub fn new(redactor: Arc<SecretRedactor>) -> Self {
+        let cua: Option<Arc<dyn CuaRunner>> = if cfg!(test) {
+            // shortcut: offline axum tests run headless in CI; use with_cua_runner() to test cua-driver
+            None
+        } else {
+            Some(Arc::new(CliCuaRunner::new()))
+        };
+        Self::build(redactor, cua)
+    }
+
+    pub fn with_cua_runner(redactor: Arc<SecretRedactor>, cua: Arc<dyn CuaRunner>) -> Self {
+        Self::build(redactor, Some(cua))
+    }
+
+    fn build(redactor: Arc<SecretRedactor>, cua: Option<Arc<dyn CuaRunner>>) -> Self {
         let client = reqwest::Client::builder()
             .user_agent(BROWSER_USER_AGENT)
             .redirect(reqwest::redirect::Policy::limited(10))
@@ -417,6 +484,21 @@ impl BrowserManager {
             redactor,
             sessions: Mutex::new(HashMap::new()),
             client,
+            cua,
+        }
+    }
+
+    pub async fn set_preferred_browser(&self, conversation_id: &str, browser: Option<&str>) {
+        if let Some(norm) = browser.and_then(normalize_browser_preference) {
+            let mut guard = self.sessions.lock().await;
+            let sess = guard
+                .entry(conversation_id.to_string())
+                .or_insert_with(|| BrowserSession::new(conversation_id));
+            if norm == "auto" {
+                sess.preferred_browser = None;
+            } else {
+                sess.preferred_browser = Some(norm.to_string());
+            }
         }
     }
 
@@ -439,7 +521,18 @@ impl BrowserManager {
     }
 
     pub async fn close_session(&self, conversation_id: &str) -> bool {
-        self.sessions.lock().await.remove(conversation_id).is_some()
+        let removed = self.sessions.lock().await.remove(conversation_id);
+        if let Some(ref sess) = removed {
+            if let (Some(ref runner), Some(ref binding)) = (&self.cua, &sess.cua_binding) {
+                let _ = runner
+                    .call(
+                        "end_session",
+                        serde_json::json!({ "session": binding.cua_session }),
+                    )
+                    .await;
+            }
+        }
+        removed.is_some()
     }
 
     pub async fn has_active_session(&self, conversation_id: &str) -> bool {
@@ -510,14 +603,22 @@ impl BrowserManager {
                         if el.input_type.as_deref() == Some("submit")
                             || (el.tag == "button" && el.form_id.is_some())
                         {
-                            return (
-                                true,
-                                Some(format!(
-                                    "Clicking form submit button '{}' on '{}'",
-                                    el.label,
-                                    sess.current_url.as_deref().unwrap_or("page")
-                                )),
-                            );
+                            let form_sens = el
+                                .form_id
+                                .as_ref()
+                                .and_then(|fid| sess.forms.iter().find(|f| &f.form_id == fid))
+                                .map(|f| f.is_sensitive)
+                                .unwrap_or(true);
+                            if form_sens {
+                                return (
+                                    true,
+                                    Some(format!(
+                                        "Clicking form submit button '{}' on '{}'",
+                                        el.label,
+                                        sess.current_url.as_deref().unwrap_or("page")
+                                    )),
+                                );
+                            }
                         }
                     }
                 }
@@ -559,6 +660,23 @@ impl BrowserManager {
         target: &str,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        self.navigate_with_browser(conversation_id, target, None, cancel)
+            .await
+    }
+
+    pub async fn navigate_with_browser(
+        &self,
+        conversation_id: &str,
+        target: &str,
+        browser_override: Option<&str>,
+        cancel: CancellationToken,
+    ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_navigate(runner.as_ref(), conversation_id, target, browser_override, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         let trimmed = target.trim();
         if trimmed.is_empty() {
@@ -816,6 +934,12 @@ impl BrowserManager {
         conversation_id: &str,
         args: &serde_json::Value,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_inspect_page(runner.as_ref(), conversation_id, args, CancellationToken::new())
+                .await;
+        }
+
         let started = Instant::now();
         let mut guard = self.sessions.lock().await;
         let sess = guard.get_mut(conversation_id).ok_or_else(|| {
@@ -920,6 +1044,12 @@ impl BrowserManager {
         args: &serde_json::Value,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_click_element(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         enum ClickNextStep {
             NavigateUrl(String, String),
@@ -1124,6 +1254,12 @@ impl BrowserManager {
         args: &serde_json::Value,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_type_text(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         let text = args
             .get("text")
@@ -1277,6 +1413,12 @@ impl BrowserManager {
         conversation_id: &str,
         args: &serde_json::Value,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_select_option(runner.as_ref(), conversation_id, args, CancellationToken::new())
+                .await;
+        }
+
         let started = Instant::now();
         let value = args
             .get("value")
@@ -1334,6 +1476,12 @@ impl BrowserManager {
         args: &serde_json::Value,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_fill_form(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         let fields_obj = args
             .get("fields")
@@ -1462,6 +1610,12 @@ impl BrowserManager {
         args: &serde_json::Value,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_submit_form(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         let (method, action_url, payload, cookie_header, form_id) = {
             let mut guard = self.sessions.lock().await;
@@ -1579,6 +1733,12 @@ impl BrowserManager {
         args: &serde_json::Value,
         cancel: CancellationToken,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_search_page(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+
         let started = Instant::now();
         let query = args
             .get("query")
@@ -1697,6 +1857,12 @@ impl BrowserManager {
         conversation_id: &str,
         args: &serde_json::Value,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_scroll_page(runner.as_ref(), conversation_id, args, CancellationToken::new())
+                .await;
+        }
+
         let started = Instant::now();
         let direction = args
             .get("direction")
@@ -1800,11 +1966,44 @@ impl BrowserManager {
         }))
     }
 
+    pub async fn press_key(
+        &self,
+        conversation_id: &str,
+        args: &serde_json::Value,
+        cancel: CancellationToken,
+    ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            return self
+                .cua_press_key(runner.as_ref(), conversation_id, args, cancel)
+                .await;
+        }
+        let key = args
+            .get("key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Enter");
+        if key.eq_ignore_ascii_case("enter") || key.eq_ignore_ascii_case("return") {
+            return self
+                .submit_form(conversation_id, &serde_json::json!({}), cancel)
+                .await;
+        }
+        Ok(serde_json::json!({
+            "ok": true,
+            "key": key,
+            "observation": format!("Simulated key '{key}' in offline browser session."),
+        }))
+    }
+
     pub async fn extract_data(
         &self,
         conversation_id: &str,
         args: &serde_json::Value,
     ) -> AppResult<serde_json::Value> {
+        if let Some(ref runner) = self.cua {
+            let _ = self
+                .cua_refresh_before_extract(runner.as_ref(), conversation_id)
+                .await;
+        }
+
         let started = Instant::now();
         let scope = args
             .get("scope")
@@ -1965,6 +2164,16 @@ fn find_element<'a>(
             .find(|e| e.element_id.eq_ignore_ascii_case(eid))
         {
             return Some(found);
+        }
+        // Resolve rotated cua-driver snapshot ref (e.g. p1:2 -> p2:2) by remembered (kind, label)
+        if let Some((prev_kind, prev_label)) = sess.prev_ref_labels.get(eid) {
+            if let Some(found) = sess
+                .elements
+                .iter()
+                .find(|e| &e.kind == prev_kind && &e.label == prev_label)
+            {
+                return Some(found);
+            }
         }
     }
 
@@ -2720,7 +2929,7 @@ fn extract_text_blocks(html: &str) -> Vec<String> {
     blocks
 }
 
-fn detect_auth_barrier(
+    pub(crate) fn detect_auth_barrier(
     raw_html: &str,
     full_text: &str,
     elements: &[BrowserElement],
@@ -2949,13 +3158,18 @@ pub fn builtin_browser_tool_specs() -> Vec<BrowserToolSpec> {
     vec![
         BrowserToolSpec {
             name: "browser_navigate".into(),
-            description: "Launch or reuse the active browser session and navigate to a URL (or 'back', 'forward', 'reload'). Waits for the page to load, analyzes content, and extracts interactive UI elements (buttons, inputs, links, menus, forms).".into(),
+            description: "Open or reuse the real device browser via cua-driver (Brave, Chrome, Edge, Vivaldi, Arc, Opera, Chromium) and navigate to a URL, search query ('search: ...'), or 'back' / 'forward' / 'reload'. Waits for live JS/DOM hydration and returns interactive refs.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "url": {
                         "type": "string",
-                        "description": "Target http(s):// URL to open, or 'back', 'forward', 'reload'"
+                        "description": "Target http(s):// URL, 'search: <query>', or 'back', 'forward', 'reload'"
+                    },
+                    "browser": {
+                        "type": "string",
+                        "enum": ["auto", "brave", "chrome", "edge", "vivaldi", "arc", "opera", "chromium"],
+                        "description": "Optional device browser to control (default: 'auto' picks the user's active/installed browser)"
                     }
                 },
                 "required": ["url"]
@@ -2985,21 +3199,34 @@ pub fn builtin_browser_tool_specs() -> Vec<BrowserToolSpec> {
         },
         BrowserToolSpec {
             name: "browser_click".into(),
-            description: "Click a button, link, checkbox, or menu item on the active web page by element_id (e.g. 'el-1'), CSS selector, or visible text, and observe the resulting page state.".into(),
+            description: "Human-like pointer interaction via cua-driver (click, double_click, right_click, or hover) on a button, link, checkbox, menu item, or viewport (x, y) coordinates, with automatic Fitts'-law cursor glide and live DOM observation.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "element_id": {
                         "type": "string",
-                        "description": "Target elementId from browser_navigate or browser_inspect_page (e.g. 'el-1')"
+                        "description": "Target elementId / cua-driver ref from browser_navigate or browser_inspect_page (e.g. 'p1:2')"
                     },
                     "selector": {
                         "type": "string",
-                        "description": "Optional CSS selector or HTML id (e.g. '#submit-btn')"
+                        "description": "Optional role/CSS selector or HTML id"
                     },
                     "text": {
                         "type": "string",
-                        "description": "Optional visible text/label of the button or link to click"
+                        "description": "Optional visible text/label of the button or link"
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": ["click", "double_click", "right_click", "hover"],
+                        "description": "Pointer gesture to perform (default: 'click')"
+                    },
+                    "x": {
+                        "type": "number",
+                        "description": "Optional viewport CSS X coordinate when clicking non-semantic canvas/custom UI"
+                    },
+                    "y": {
+                        "type": "number",
+                        "description": "Optional viewport CSS Y coordinate"
                     }
                 }
             }),
@@ -3107,17 +3334,31 @@ pub fn builtin_browser_tool_specs() -> Vec<BrowserToolSpec> {
         },
         BrowserToolSpec {
             name: "browser_search_page".into(),
-            description: "Search for information on the active web page (or submit a query through the page's search input box) and return matching sections, headings, and interactive elements.".into(),
+            description: "Search the web directly in the device browser (Brave Search / Google / DuckDuckGo / Bing), submit a query into the current site's search box like a human, or search text/elements on the open page.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Search keyword or phrase"
+                        "description": "Search keyword or question"
+                    },
+                    "web_search": {
+                        "type": "boolean",
+                        "description": "If true (or when no page is open yet), runs a live web search in the device browser"
+                    },
+                    "engine": {
+                        "type": "string",
+                        "enum": ["google", "brave", "duckduckgo", "bing"],
+                        "description": "Optional search engine for web_search (defaults to Brave Search on Brave, Google otherwise)"
                     },
                     "submit_search_box": {
                         "type": "boolean",
-                        "description": "If true, types the query into the page's search input and submits it (default: false)"
+                        "description": "If true on an open site, types the query with human keystrokes into the page's search input and presses Enter"
+                    },
+                    "browser": {
+                        "type": "string",
+                        "enum": ["auto", "brave", "chrome", "edge", "vivaldi", "arc", "opera", "chromium"],
+                        "description": "Optional device browser override"
                     }
                 },
                 "required": ["query"]
@@ -3148,6 +3389,35 @@ pub fn builtin_browser_tool_specs() -> Vec<BrowserToolSpec> {
             }),
             category: "browser_read".into(),
             is_mutating: false,
+        },
+        BrowserToolSpec {
+            name: "browser_press_key".into(),
+            description: "Send a human keyboard key/shortcut (Enter, Escape, Tab, ArrowDown, ArrowUp, Space, PageDown, Backspace) to the active device browser window, or accept/dismiss a JavaScript alert/confirm/prompt dialog.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Key name such as 'Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'Space', 'PageDown', 'Backspace'"
+                    },
+                    "modifiers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional modifier keys (e.g. ['ctrl'] or ['shift'])"
+                    },
+                    "dialog_action": {
+                        "type": "string",
+                        "enum": ["accept", "dismiss"],
+                        "description": "Optional action to resolve an active JS alert/confirm/prompt dialog"
+                    },
+                    "prompt_text": {
+                        "type": "string",
+                        "description": "Optional input text when accepting a JS prompt() dialog"
+                    }
+                }
+            }),
+            category: "browser_interact".into(),
+            is_mutating: true,
         },
         BrowserToolSpec {
             name: "browser_extract_data".into(),
@@ -3240,6 +3510,14 @@ pub fn describe_browser_action(
                 .unwrap_or("down");
             format!("Scroll '{dir}' on '{page}'")
         }
+        "browser_press_key" => {
+            if let Some(da) = args.get("dialog_action").and_then(|v| v.as_str()) {
+                format!("Resolve browser dialog ({da}) on '{page}'")
+            } else {
+                let k = args.get("key").and_then(|v| v.as_str()).unwrap_or("key");
+                format!("Press key '{k}' on '{page}'")
+            }
+        }
         "browser_extract_data" => {
             let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("all");
             format!("Extract structured data ({scope}) from '{page}'")
@@ -3255,23 +3533,29 @@ pub fn browser_mode_system_prompt(
 ) -> String {
     let mut sections = Vec::new();
     sections.push(
-        "## Browser Automation Mode Active (`/browser`)\n\
-         You are operating a live stateful Browser Automation session (NOT a passive web search).\n\
-         Available built-in browser tools: `browser_navigate`, `browser_inspect_page`, `browser_click`, `browser_type`, `browser_select_option`, `browser_fill_form`, `browser_submit_form`, `browser_search_page`, `browser_scroll`, `browser_extract_data`.\n\
+        "## Browser Automation Mode Active (`/browser` — Live Device Browser via `cua-driver`)\n\
+         You are controlling the user's real device browser (Brave, Chrome, Edge, Vivaldi, Arc, Opera, Chromium) like a human through `cua-driver` — with real JS/SPA execution, Fitts'-law cursor motion, per-character keystrokes, wheel scrolling, and live accessibility/DOM (`semantic_v2`) snapshots.\n\
+         Available built-in browser tools: `browser_navigate`, `browser_inspect_page`, `browser_click`, `browser_type`, `browser_select_option`, `browser_fill_form`, `browser_submit_form`, `browser_search_page`, `browser_scroll`, `browser_press_key`, `browser_extract_data`.\n\
          \n\
          ### Mandatory Operating Rules:\n\
-         1. **Direct Execution**: Perform actions directly on the browser session using `browser_*` tools rather than instructing the user to perform them manually.\n\
-         2. **Session Continuity**: Maintain and reuse the active browser session context across steps.\n\
-         3. **Observe & Verify After Every Step**: Inspect the `observation` and returned page/element state after each tool call to confirm the action succeeded before proceeding to the next action.\n\
-         4. **Clear Error Reporting**: If a page fails to load, returns an HTTP error, or a target UI element cannot be found, report the exact failed step and root cause clearly.\n\
+         1. **Direct Human-Like Execution**: Drive the device browser directly using `browser_*` tools (navigate, search, hover, click, type with Enter, scroll, press keys) rather than telling the user to do it manually. If no URL was given yet, use `browser_search_page` (`web_search: true`) or `browser_navigate` immediately.\n\
+         2. **Session Continuity**: Reuse the active browser session and always act on fresh `elementId` refs returned by the latest observation.\n\
+         3. **Observe & Verify After Every Step**: Inspect the `observation` and live page/element state after each action before moving on.\n\
+         4. **Clear Error Reporting**: If a page fails to load or an element is missing after scrolling/inspecting, report the exact failed step and root cause clearly.\n\
          5. **Login, CAPTCHA & Extra Authentication**: If `authBarrier` is detected (login wall, CAPTCHA, Cloudflare Turnstile, reCAPTCHA, hCaptcha, or 2FA/OTP), stop and request user assistance immediately. Never attempt to bypass or solve CAPTCHAs automatically.\n\
          6. **Sensitive Action Protection**: Never automatically execute sensitive actions — such as payments/checkout, binding form submissions, deleting data, or changing account settings — without explicit user confirmation.\n\
          7. **Structured Response Format**: Present your response clearly with:\n\
-            - **Trạng thái hiện tại (Current Status)**: Active URL, page title, load status.\n\
+            - **Trạng thái hiện tại (Current Status)**: Device browser name, active URL, page title, load status.\n\
             - **Các thao tác đã hoàn thành (Completed Actions)**: Step-by-step summary of actions executed on the browser and verified observations.\n\
             - **Kết quả cuối cùng (Final Result)**: Structured data, extracted findings, or form/interaction outcomes (and clearly state any failed step + reason if incomplete)."
             .to_string(),
     );
+
+    if let Some(ref b_pref) = cmd.browser {
+        sections.push(format!(
+            "### Requested Device Browser\nTarget device browser requested by user: `{b_pref}`."
+        ));
+    }
 
     if let Some(err) = initial_nav_error {
         sections.push(format!(
@@ -3312,12 +3596,15 @@ pub fn browser_mode_system_prompt(
         sections.push(format!(
             "### Active Browser Session Context\n\
              - **Session ID**: `{}`\n\
+             - **Device Browser**: {} (`{}`)\n\
              - **Current URL**: `{}`\n\
              - **Page Title**: {}\n\
              - **HTTP Status**: {} ({}ms){}\n\
              - **Detected Interactive Elements ({} total)**:\n{}\n\
              - **Page Text Preview**:\n{}",
             snap.session_id,
+            snap.browser_name.as_deref().unwrap_or("Device Browser"),
+            snap.driver_backend,
             snap.current_url.as_deref().unwrap_or("(none)"),
             snap.page_title,
             snap.http_status
@@ -3358,7 +3645,10 @@ pub async fn execute_builtin_browser_tool(
                 .get("url")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| AppError::Validation("Missing required 'url' argument".into()))?;
-            browser.navigate(conversation_id, url, cancel).await
+            let browser_override = args.get("browser").and_then(|v| v.as_str());
+            browser
+                .navigate_with_browser(conversation_id, url, browser_override, cancel)
+                .await
         }
         "browser_inspect_page" => browser.inspect_page(conversation_id, args).await,
         "browser_click" => browser.click_element(conversation_id, args, cancel).await,
@@ -3368,6 +3658,7 @@ pub async fn execute_builtin_browser_tool(
         "browser_submit_form" => browser.submit_form(conversation_id, args, cancel).await,
         "browser_search_page" => browser.search_page(conversation_id, args, cancel).await,
         "browser_scroll" => browser.scroll_page(conversation_id, args).await,
+        "browser_press_key" => browser.press_key(conversation_id, args, cancel).await,
         "browser_extract_data" => browser.extract_data(conversation_id, args).await,
         other => Err(AppError::NotFound(format!(
             "Unknown built-in browser tool: {other}"
@@ -3645,5 +3936,311 @@ mod tests {
             .await;
         assert!(is_sens);
         assert!(reason.unwrap().to_ascii_lowercase().contains("payment"));
+    }
+
+    #[test]
+    fn parses_device_browser_selector_in_slash_command() {
+        let brave_cmd =
+            parse_browser_command("/browser brave https://github.com/tauri-apps/tauri Star repo")
+                .unwrap();
+        assert_eq!(brave_cmd.browser.as_deref(), Some("brave"));
+        assert_eq!(
+            brave_cmd.url.as_deref(),
+            Some("https://github.com/tauri-apps/tauri")
+        );
+        assert_eq!(brave_cmd.instruction, "Star repo");
+
+        let chrome_search =
+            parse_browser_command("/browser chrome search Tauri v2 benchmarks").unwrap();
+        assert_eq!(chrome_search.browser.as_deref(), Some("chrome"));
+        assert_eq!(chrome_search.url, None);
+        assert_eq!(chrome_search.instruction, "search Tauri v2 benchmarks");
+    }
+
+    struct MockCuaState {
+        calls: Vec<(String, serde_json::Value)>,
+        current_url: String,
+        current_title: String,
+        search_val: String,
+        snap_gen: usize,
+        trust_click_once_covered: bool,
+    }
+
+    struct MockCuaRunner {
+        state: std::sync::Mutex<MockCuaState>,
+    }
+
+    impl CuaRunner for MockCuaRunner {
+        fn is_mock(&self) -> bool {
+            true
+        }
+
+        fn call<'a>(&'a self, tool: &'a str, args: serde_json::Value) -> crate::browser::cua::CuaFuture<'a> {
+            Box::pin(async move {
+                let mut st = self.state.lock().unwrap();
+                st.calls.push((tool.to_string(), args.clone()));
+
+                match tool {
+                    "start_session" | "set_agent_cursor_motion" => {
+                        Ok(serde_json::json!({ "status": "ok" }))
+                    }
+                    "list_windows" => {
+                        if args.get("pid").and_then(|v| v.as_u64()) == Some(7777) {
+                            Ok(serde_json::json!({
+                                "windows": [{
+                                    "pid": 7777,
+                                    "window_id": 8888,
+                                    "app_name": "brave.exe",
+                                    "title": "New Tab - Brave",
+                                    "bounds": { "width": 1440, "height": 900, "x": 0, "y": 0 },
+                                    "minimized": false,
+                                    "z_index": 10
+                                }]
+                            }))
+                        } else {
+                            Ok(serde_json::json!({
+                                "windows": [
+                                    {
+                                        "pid": 1111,
+                                        "window_id": 2222,
+                                        "app_name": "Code.exe",
+                                        "title": "Visual Studio Code",
+                                        "bounds": { "width": 1920, "height": 1080, "x": 0, "y": 0 },
+                                        "minimized": false,
+                                        "z_index": 12
+                                    },
+                                    {
+                                        "pid": 3333,
+                                        "window_id": 4444,
+                                        "app_name": "brave.exe",
+                                        "title": "Brave Browser",
+                                        "bounds": { "width": 1600, "height": 950, "x": 0, "y": 0 },
+                                        "minimized": false,
+                                        "z_index": 9
+                                    }
+                                ]
+                            }))
+                        }
+                    }
+                    "get_browser_state" => {
+                        if args.get("pid").is_some() {
+                            let pid = args["pid"].as_u64().unwrap_or(0);
+                            if pid == 3333 {
+                                return Ok(serde_json::json!({
+                                    "status": "refused",
+                                    "refusal": { "code": "browser_consent_required" }
+                                }));
+                            }
+                            return Ok(serde_json::json!({
+                                "status": "ok",
+                                "mode": "bind",
+                                "binding_quality": "exact",
+                                "mutation_allowed": true,
+                                "native_title": "New Tab - Brave",
+                                "target_id": "bt-brave-1",
+                                "tabs": [{
+                                    "tab_id": "tab-brave-1",
+                                    "active": true,
+                                    "url": st.current_url,
+                                    "title": st.current_title
+                                }]
+                            }));
+                        }
+
+                        st.snap_gen += 1;
+                        let p = format!("p{}", st.snap_gen);
+                        Ok(serde_json::json!({
+                            "status": "ok",
+                            "mode": "snapshot",
+                            "target_id": "bt-brave-1",
+                            "tab_id": "tab-brave-1",
+                            "page": {
+                                "url": st.current_url,
+                                "title": st.current_title
+                            },
+                            "outline": format!("- heading \"{}\"\n- statictext \"Human browser results\"", st.current_title),
+                            "content_refs": [
+                                {
+                                    "ref": format!("{p}:0"),
+                                    "role": "heading",
+                                    "name": st.current_title,
+                                    "actions": []
+                                },
+                                {
+                                    "ref": format!("{p}:1"),
+                                    "role": "statictext",
+                                    "name": "Human browser results",
+                                    "actions": []
+                                }
+                            ],
+                            "refs": [
+                                {
+                                    "ref": format!("{p}:2"),
+                                    "role": "searchbox",
+                                    "name": "Search the web",
+                                    "value": if st.search_val.is_empty() { serde_json::Value::Null } else { serde_json::json!(st.search_val) },
+                                    "actions": ["click", "type"],
+                                    "states": { "focusable": true }
+                                },
+                                {
+                                    "ref": format!("{p}:3"),
+                                    "role": "link",
+                                    "name": "Noctra Studio Release Notes",
+                                    "href": "https://noctra.ai/releases",
+                                    "actions": ["click", "pointer"],
+                                    "states": { "focusable": true }
+                                }
+                            ]
+                        }))
+                    }
+                    "browser_prepare" => {
+                        if args.get("strategy").is_some() {
+                            return Ok(serde_json::json!({
+                                "status": "refused",
+                                "refusal": { "code": "browser_consent_required" }
+                            }));
+                        }
+                        assert_eq!(args.get("pid").and_then(|v| v.as_u64()), Some(3333));
+                        Ok(serde_json::json!({
+                            "status": "ok",
+                            "prepared": true,
+                            "prepared_pid": 7777
+                        }))
+                    }
+                    "browser_navigate" => {
+                        let u = args["url"].as_str().unwrap_or("about:blank").to_string();
+                        st.current_title = if u.contains("search.brave.com") {
+                            "Brave Search Results".into()
+                        } else {
+                            format!("Page {u}")
+                        };
+                        st.current_url = u;
+                        Ok(serde_json::json!({ "status": "ok" }))
+                    }
+                    "browser_type" => {
+                        let txt = args["text"].as_str().unwrap_or("");
+                        assert_eq!(args["mode"], "keystrokes");
+                        st.search_val = txt.trim_end_matches('\n').to_string();
+                        if txt.ends_with('\n') {
+                            st.current_url = format!("https://search.brave.com/search?q={}", st.search_val);
+                            st.current_title = format!("{} - Brave Search", st.search_val);
+                        }
+                        Ok(serde_json::json!({ "status": "ok" }))
+                    }
+                    "browser_click" => {
+                        let route = args
+                            .get("input_route")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("trusted");
+                        if route == "trusted" && st.trust_click_once_covered {
+                            st.trust_click_once_covered = false;
+                            return Ok(serde_json::json!({
+                                "status": "refused",
+                                "refusal": { "code": "browser_input_trust_unavailable" }
+                            }));
+                        }
+                        st.current_url = "https://noctra.ai/releases".into();
+                        st.current_title = "Noctra Studio Release Notes".into();
+                        Ok(serde_json::json!({ "status": "ok" }))
+                    }
+                    "browser_pointer" | "press_key" | "hotkey" | "end_session" => {
+                        Ok(serde_json::json!({ "status": "ok" }))
+                    }
+                    other => Err(AppError::Browser(format!("unexpected mock tool {other}"))),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn cua_driver_controls_device_brave_browser_with_human_search_typing_click_and_scroll() {
+        let mock = Arc::new(MockCuaRunner {
+            state: std::sync::Mutex::new(MockCuaState {
+                calls: Vec::new(),
+                current_url: "about:blank".into(),
+                current_title: "New Tab".into(),
+                search_val: String::new(),
+                snap_gen: 0,
+                trust_click_once_covered: true,
+            }),
+        });
+        let redactor = Arc::new(SecretRedactor::new());
+        let mgr = BrowserManager::with_cua_runner(redactor, mock.clone());
+        let cancel = CancellationToken::new();
+        let conv_id = "conv-cua-human";
+
+        // 1. Direct web search without pre-opening a URL: discovers device Brave, uses Brave Search
+        let search_res = mgr
+            .search_page(
+                conv_id,
+                &serde_json::json!({ "query": "noctra studio", "web_search": true }),
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(search_res["browser"], "Brave");
+        assert_eq!(search_res["title"], "Brave Search Results");
+        assert!(search_res["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://search.brave.com/search?q=noctra+studio"));
+
+        // Remember rotated ref p1:3 from initial snapshot
+        let old_link_ref = "p1:3";
+
+        // 2. Human per-character keystrokes + Enter in search box (rotates snapshot to p2:*)
+        let type_res = mgr
+            .type_text(
+                conv_id,
+                &serde_json::json!({
+                    "label": "Search the web",
+                    "text": "cua-driver rust",
+                    "press_enter": true
+                }),
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(type_res["title"], "cua-driver rust - Brave Search");
+
+        // 3. Click using the older p1:3 ref (verifies stale-ref remapping + trusted -> dom_event recovery)
+        let click_res = mgr
+            .click_element(
+                conv_id,
+                &serde_json::json!({ "element_id": old_link_ref }),
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(click_res["title"], "Noctra Studio Release Notes");
+
+        // 4. Human wheel scroll & keyboard press
+        let scroll_res = mgr
+            .scroll_page(
+                conv_id,
+                &serde_json::json!({ "direction": "down", "amount_px": 500 }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(scroll_res["scrollY"], 500);
+
+        let key_res = mgr
+            .press_key(
+                conv_id,
+                &serde_json::json!({ "key": "PageDown" }),
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(key_res["title"], "Noctra Studio Release Notes");
+
+        // 5. Closing session invokes cua-driver end_session
+        assert!(mgr.close_session(conv_id).await);
+        let calls = &mock.state.lock().unwrap().calls;
+        assert!(calls.iter().any(|(t, _)| t == "set_agent_cursor_motion"));
+        assert!(calls
+            .iter()
+            .any(|(t, a)| t == "browser_click" && a["input_route"] == "dom_event"));
+        assert_eq!(calls.last().unwrap().0, "end_session");
     }
 }

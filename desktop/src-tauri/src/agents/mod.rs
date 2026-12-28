@@ -546,6 +546,11 @@ impl AgentRuntime {
         }
 
         if let Some(ref b_cmd) = browser_cmd {
+            if b_cmd.browser.is_some() {
+                self.browser
+                    .set_preferred_browser(&conversation_id, b_cmd.browser.as_deref())
+                    .await;
+            }
             let mut initial_nav_err: Option<String> = None;
             if let Some(ref target_url) = b_cmd.url {
                 let nav_started = Instant::now();

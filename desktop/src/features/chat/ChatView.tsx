@@ -763,6 +763,9 @@ export function ChatView() {
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Compass className="h-3.5 w-3.5 text-[#67DDF2] shrink-0" />
             <span className="font-medium text-[#67DDF2]">{t("browser.bannerActive")}:</span>
+            {browserSession.browserName && (
+              <Badge variant="cyan">{browserSession.browserName}</Badge>
+            )}
             <span className="font-mono text-[#F3F4F8] truncate max-w-[300px]" title={browserSession.currentUrl}>
               {browserSession.currentUrl}
             </span>

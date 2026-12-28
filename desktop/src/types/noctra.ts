@@ -700,6 +700,8 @@ export interface BrowserActionRecord {
 export interface BrowserSessionSnapshot {
   sessionId: string;
   conversationId: string;
+  browserName?: string | null;
+  driverBackend?: string;
   currentUrl: string | null;
   pageTitle: string;
   httpStatus: number | null;

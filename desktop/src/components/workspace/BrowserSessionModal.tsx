@@ -37,6 +37,7 @@ export function BrowserSessionModal({
 }: BrowserSessionModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = React.useState<"launch" | "session">(initialTab);
+  const [browserChoice, setBrowserChoice] = React.useState<string>("auto");
   const [urlInput, setUrlInput] = React.useState("");
   const [taskInput, setTaskInput] = React.useState("");
 
@@ -54,19 +55,20 @@ export function BrowserSessionModal({
   const buildCommand = () => {
     const cleanUrl = urlInput.trim();
     const cleanTask = taskInput.trim();
+    const prefix = browserChoice !== "auto" ? `/browser ${browserChoice}` : "/browser";
     if (cleanUrl && cleanTask) {
-      return `/browser ${cleanUrl} ${cleanTask}`;
+      return `${prefix} ${cleanUrl} ${cleanTask}`;
     }
     if (cleanUrl) {
-      return `/browser ${cleanUrl}`;
+      return `${prefix} ${cleanUrl}`;
     }
     if (cleanTask) {
-      return `/browser ${cleanTask}`;
+      return `${prefix} ${cleanTask}`;
     }
-    return "/browser https://example.com";
+    return `${prefix} https://example.com`;
   };
 
-  const canSubmit = Boolean(urlInput.trim() || (session?.currentUrl && taskInput.trim()));
+  const canSubmit = Boolean(urlInput.trim() || taskInput.trim());
 
   return (
     <div
@@ -143,6 +145,35 @@ export function BrowserSessionModal({
 
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-[#9399AA]">
+                  Device Browser (cua-driver)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "auto", label: "Auto (Device)" },
+                    { id: "brave", label: "Brave" },
+                    { id: "chrome", label: "Chrome" },
+                    { id: "edge", label: "Edge" },
+                    { id: "vivaldi", label: "Vivaldi" },
+                    { id: "arc", label: "Arc" },
+                  ].map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBrowserChoice(b.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                        browserChoice === b.id
+                          ? "border-[#67DDF2]/60 bg-[#67DDF2]/15 text-[#67DDF2]"
+                          : "border-[#252B3A] bg-[#090B10] text-[#9399AA] hover:text-[#F3F4F8]"
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-[#9399AA]">
                   {t("browser.urlLabel")}
                 </label>
                 <input
@@ -184,6 +215,9 @@ export function BrowserSessionModal({
                     {t("browser.currentUrl")}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {session.browserName && (
+                      <Badge variant="cyan">{session.browserName}</Badge>
+                    )}
                     {session.httpStatus && (
                       <Badge variant={session.httpStatus < 400 ? "success" : "danger"}>
                         HTTP {session.httpStatus}
