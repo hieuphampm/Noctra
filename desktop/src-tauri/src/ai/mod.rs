@@ -43,6 +43,8 @@ pub struct ParsedToolCall {
     pub id: String,
     pub name: String,
     pub arguments: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,11 +79,50 @@ fn is_loopback_url(base_url: &str) -> bool {
 }
 
 fn build_http_client(base_url: &str, timeout_secs: u64) -> AppResult<reqwest::Client> {
-    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs));
-    if is_loopback_url(base_url) {
+    build_http_client_opts(base_url, timeout_secs, is_loopback_url(base_url))
+}
+
+fn build_http_client_opts(
+    _base_url: &str,
+    timeout_secs: u64,
+    disable_proxy: bool,
+) -> AppResult<reqwest::Client> {
+    let read_secs = timeout_secs.max(30);
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(read_secs))
+        .tcp_keepalive(Duration::from_secs(30))
+        .user_agent("NOCTRA-STUDIO/0.1.5");
+    if disable_proxy {
         builder = builder.no_proxy();
     }
     builder.build().map_err(|e| AppError::Provider(e.to_string()))
+}
+
+fn format_reqwest_error(err: &reqwest::Error) -> String {
+    let mut causes = Vec::new();
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !s.is_empty() && !causes.contains(&s) {
+            causes.push(s);
+        }
+        cur = src.source();
+    }
+
+    let hint = if err.is_timeout() {
+        "Timed out waiting for AI server response (try increasing Timeout in AI Providers)"
+    } else if err.is_connect() {
+        "Could not establish TCP/TLS connection (check internet, firewall, VPN, or system proxy)"
+    } else {
+        "Network transport error"
+    };
+
+    if causes.is_empty() {
+        format!("{err} — {hint}")
+    } else {
+        format!("{err} ({}) — {hint}", causes.join(" -> "))
+    }
 }
 
 fn format_http_error(status: u16, body: &str) -> String {
@@ -229,7 +270,8 @@ async fn fetch_google_ai_studio_models_from_endpoint(
         .await
         .map_err(|e| {
             AppError::Provider(redactor.redact(&format!(
-                "Failed to connect to Google AI Studio: {e}"
+                "Failed to connect to Google AI Studio: {}",
+                format_reqwest_error(&e)
             )))
         })?;
 
@@ -333,7 +375,12 @@ pub async fn fetch_models(
         .headers(headers)
         .send()
         .await
-        .map_err(|e| AppError::Provider(redactor.redact(&format!("Failed to connect to {url}: {e}"))))?;
+        .map_err(|e| {
+            AppError::Provider(redactor.redact(&format!(
+                "Failed to connect to {url}: {}",
+                format_reqwest_error(&e)
+            )))
+        })?;
 
     let status = resp.status();
     let body = resp
@@ -478,14 +525,18 @@ pub fn build_openai_messages(
                 .tool_calls
                 .iter()
                 .map(|tc| {
-                    serde_json::json!({
+                    let mut obj = serde_json::json!({
                         "id": tc.id,
                         "type": "function",
                         "function": {
                             "name": tc.name,
                             "arguments": tc.arguments.to_string()
                         }
-                    })
+                    });
+                    if let Some(ec) = &tc.extra_content {
+                        obj["extra_content"] = ec.clone();
+                    }
+                    obj
                 })
                 .collect();
             out.push(serde_json::json!({
@@ -545,10 +596,34 @@ pub fn build_openai_messages(
     out
 }
 
+fn ensure_google_thought_signatures(messages: &mut [serde_json::Value]) {
+    for msg in messages.iter_mut() {
+        if msg.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+            continue;
+        }
+        let Some(tool_calls) = msg.get_mut("tool_calls").and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        for tc in tool_calls.iter_mut() {
+            let has_sig = tc
+                .pointer("/extra_content/google/thought_signature")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty());
+            if !has_sig {
+                tc["extra_content"] = serde_json::json!({
+                    "google": {
+                        "thought_signature": "skip_thought_signature_validator"
+                    }
+                });
+            }
+        }
+    }
+}
+
 pub async fn complete_chat<F>(
     provider: &AiProvider,
     model_override: Option<&str>,
-    messages: Vec<serde_json::Value>,
+    mut messages: Vec<serde_json::Value>,
     tools: Option<&[OpenAiToolDef]>,
     creds: &CredentialStore,
     redactor: &SecretRedactor,
@@ -560,6 +635,9 @@ where
 {
     let api_key = creds.get_secret(&provider_secret_key(&provider.id))?;
     let base_url = normalize_base_url(&provider.base_url);
+    if is_google_ai_studio_url(&base_url) {
+        ensure_google_thought_signatures(&mut messages);
+    }
     let client = build_http_client(&base_url, provider.timeout_secs.max(10))?;
     let headers = build_headers(provider, api_key.as_deref())?;
     let url = format!("{base_url}/chat/completions");
@@ -583,10 +661,63 @@ where
         }
     }
 
-    let req_fut = client.post(&url).headers(headers).json(&payload).send();
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::Cancelled),
-        res = req_fut => res.map_err(|e| AppError::Provider(redactor.redact(&format!("Request failed: {e}"))))?,
+    let mut last_err: Option<reqwest::Error> = None;
+    let mut resp_opt: Option<reqwest::Response> = None;
+    for attempt in 0..2 {
+        let req_client = if attempt == 0 {
+            client.clone()
+        } else {
+            // Retry with a fresh client (bypassing stale proxy if first attempt failed to connect)
+            let bypass_proxy = !is_loopback_url(&base_url)
+                && last_err.as_ref().is_some_and(|e| e.is_connect());
+            build_http_client_opts(
+                &base_url,
+                provider.timeout_secs.max(30),
+                is_loopback_url(&base_url) || bypass_proxy,
+            )?
+        };
+
+        let req_fut = req_client
+            .post(&url)
+            .headers(headers.clone())
+            .json(&payload)
+            .send();
+        let res = tokio::select! {
+            _ = cancel.cancelled() => return Err(AppError::Cancelled),
+            r = req_fut => r,
+        };
+
+        match res {
+            Ok(r) => {
+                resp_opt = Some(r);
+                break;
+            }
+            Err(e) => {
+                let retryable = e.is_connect() || e.is_timeout() || e.is_request();
+                last_err = Some(e);
+                if attempt == 0 && retryable {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(AppError::Cancelled),
+                        _ = tokio::time::sleep(Duration::from_millis(600)) => {}
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    let resp = match resp_opt {
+        Some(r) => r,
+        None => {
+            let detail = last_err
+                .as_ref()
+                .map(format_reqwest_error)
+                .unwrap_or_else(|| "Unknown network error".into());
+            return Err(AppError::Provider(
+                redactor.redact(&format!("Request failed: {detail}")),
+            ));
+        }
     };
 
     let status = resp.status();
@@ -661,11 +792,13 @@ where
                 .unwrap_or("{}");
             let arguments: serde_json::Value =
                 serde_json::from_str(raw_args).unwrap_or(serde_json::json!({}));
+            let extra_content = tc.get("extra_content").filter(|v| !v.is_null()).cloned();
             if !name.is_empty() {
                 tool_calls.push(ParsedToolCall {
                     id,
                     name,
                     arguments,
+                    extra_content,
                 });
             }
         }
@@ -698,8 +831,9 @@ where
     let mut full_content = String::new();
     let mut finish_reason: Option<String> = None;
     let mut token_usage: Option<TokenUsage> = None;
-    // Track incremental tool_calls by index
-    let mut tool_acc: HashMap<usize, (String, String, String)> = HashMap::new();
+    // Track incremental tool_calls by index: (id, name, raw_args, extra_content)
+    let mut tool_acc: HashMap<usize, (String, String, String, Option<serde_json::Value>)> =
+        HashMap::new();
 
     loop {
         let chunk_opt = tokio::select! {
@@ -745,7 +879,7 @@ where
                                 for tc in tcs {
                                     let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                                     let entry = tool_acc.entry(idx).or_insert_with(|| {
-                                        (format!("call_{idx}"), String::new(), String::new())
+                                        (format!("call_{idx}"), String::new(), String::new(), None)
                                     });
                                     if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
                                         if !id.is_empty() {
@@ -757,6 +891,9 @@ where
                                     }
                                     if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
                                         entry.2.push_str(args);
+                                    }
+                                    if let Some(ec) = tc.get("extra_content").filter(|v| !v.is_null()) {
+                                        entry.3 = Some(ec.clone());
                                     }
                                 }
                             }
@@ -771,13 +908,14 @@ where
     indices.sort_unstable();
     let mut tool_calls = Vec::new();
     for idx in indices {
-        if let Some((id, name, raw_args)) = tool_acc.remove(&idx) {
+        if let Some((id, name, raw_args, extra_content)) = tool_acc.remove(&idx) {
             if !name.is_empty() {
                 let arguments = serde_json::from_str(&raw_args).unwrap_or(serde_json::json!({}));
                 tool_calls.push(ParsedToolCall {
                     id,
                     name,
                     arguments,
+                    extra_content,
                 });
             }
         }
@@ -1133,5 +1271,86 @@ mod tests {
         .to_string();
         assert!(!err.contains("AIzaSyWrongSecretKey999"));
         assert!(err.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn preserves_and_fallbacks_google_thought_signature_on_tool_calls() {
+        let sig = serde_json::json!({
+            "google": { "thought_signature": "CvcQAdHN2OekY10ClPFkYA==" }
+        });
+        let raw_resp = serde_json::json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "browser_click",
+                            "arguments": "{\"element_id\":\"btn-1\"}"
+                        },
+                        "extra_content": sig
+                    }]
+                }
+            }]
+        });
+
+        let parsed = parse_non_streaming_json(&raw_resp, &mut |_| {}).unwrap();
+        assert_eq!(parsed.tool_calls.len(), 1);
+        assert_eq!(parsed.tool_calls[0].extra_content.as_ref(), Some(&sig));
+
+        let history = vec![ChatMessage {
+            id: "m1".into(),
+            conversation_id: "c1".into(),
+            role: "assistant".into(),
+            content: String::new(),
+            attachments: vec![],
+            tool_calls: vec![
+                crate::storage::models::ToolCallRecord {
+                    id: "call_1".into(),
+                    server_id: None,
+                    name: "browser_click".into(),
+                    arguments: serde_json::json!({"element_id": "btn-1"}),
+                    status: "completed".into(),
+                    result: None,
+                    error: None,
+                    duration_ms: None,
+                    extra_content: parsed.tool_calls[0].extra_content.clone(),
+                },
+                crate::storage::models::ToolCallRecord {
+                    id: "call_legacy".into(),
+                    server_id: None,
+                    name: "browser_navigate".into(),
+                    arguments: serde_json::json!({"url": "https://example.com"}),
+                    status: "completed".into(),
+                    result: None,
+                    error: None,
+                    duration_ms: None,
+                    extra_content: None,
+                },
+            ],
+            tool_call_id: None,
+            token_usage: None,
+            created_at: String::new(),
+        }];
+
+        let mut msgs = build_openai_messages(None, &history);
+        assert_eq!(
+            msgs[0].pointer("/tool_calls/0/extra_content/google/thought_signature").and_then(|v| v.as_str()),
+            Some("CvcQAdHN2OekY10ClPFkYA==")
+        );
+        assert!(msgs[0].pointer("/tool_calls/1/extra_content").is_none());
+
+        ensure_google_thought_signatures(&mut msgs);
+        assert_eq!(
+            msgs[0].pointer("/tool_calls/0/extra_content/google/thought_signature").and_then(|v| v.as_str()),
+            Some("CvcQAdHN2OekY10ClPFkYA==")
+        );
+        assert_eq!(
+            msgs[0].pointer("/tool_calls/1/extra_content/google/thought_signature").and_then(|v| v.as_str()),
+            Some("skip_thought_signature_validator")
+        );
     }
 }

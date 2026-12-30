@@ -1,6 +1,6 @@
 [package]
 name = "noctra-studio"
-version = "0.1.4"
+version = "0.1.5"
 description = "NOCTRA STUDIO — Privacy-First Desktop AI Agent Platform"
 authors = ["NOCTRA STUDIO"]
 edition = "2021"
@@ -21,7 +21,7 @@ serde_yaml = "0.9"
 rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots"] }
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }

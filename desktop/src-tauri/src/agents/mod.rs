@@ -564,6 +564,7 @@ impl AgentRuntime {
                     result: None,
                     error: None,
                     duration_ms: None,
+                    extra_content: None,
                 };
                 emit_event(ChatStreamEvent {
                     run_id: run_id.clone(),
@@ -767,6 +768,7 @@ impl AgentRuntime {
                     result: None,
                     error: None,
                     duration_ms: None,
+                    extra_content: tc.extra_content.clone(),
                 };
 
                 let Some(target) = tool_map.get(&tc.name) else {

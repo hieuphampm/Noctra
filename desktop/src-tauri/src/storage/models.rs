@@ -316,6 +316,8 @@ pub struct ToolCallRecord {
     pub result: Option<serde_json::Value>,
     pub error: Option<String>,
     pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

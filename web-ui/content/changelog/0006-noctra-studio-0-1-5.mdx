@@ -1,0 +1,17 @@
+---
+version: "v0.1.5-pre"
+releaseDate: "2026-12-30"
+product: "NOCTRA STUDIO"
+isSampleData: false
+summary: "Fixed Gemini multi-turn tool calling (`thought_signature` preservation) and hardened the Rust AI HTTP client with native OS root certificates, streaming-safe timeouts, automatic transient retries, and detailed network diagnostics."
+added: []
+improvements:
+  - "Enabled `rustls-tls-native-roots` in the Rust HTTP client so NOCTRA STUDIO trusts OS root certificates (Windows/macOS/Linux) when behind VPNs, firewalls, or corporate proxies."
+  - "Separated `connect_timeout` (20s) and `read_timeout` with TCP keepalive instead of a hard total request timeout that could cut off long Gemini reasoning/streaming turns."
+  - "Added automatic bounded retry on transient connection/timeout failures (including a direct fallback bypassing stale system proxies) and detailed root-cause error chain reporting."
+bugFixes:
+  - "Fixed `HTTP 400: Function call is missing a thought_signature in functionCall parts` when using Google Gemini reasoning models with `/browser`, MCP, SSH, Internet, or Project tools by preserving `extra_content.google.thought_signature` across both SSE streaming and non-streaming turns (with `skip_thought_signature_validator` fallback for legacy/migrated tool calls)."
+breakingChanges: []
+---
+
+NOCTRA STUDIO `v0.1.5-pre` resolves two reliability issues when using Google AI Studio / Gemini models with multi-step tool calling: full `thought_signature` round-tripping on `tool_calls`, and a hardened Rust HTTP client with OS native TLS roots, streaming-safe timeouts, automatic retry, and clear network error diagnostics.
