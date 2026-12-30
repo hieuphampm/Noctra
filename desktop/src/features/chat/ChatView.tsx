@@ -38,6 +38,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { ExecutionModeToggle } from "@/components/workspace/ExecutionModeToggle";
 import { InternetModeToggle } from "@/components/workspace/InternetModeToggle";
@@ -469,18 +470,18 @@ export function ChatView() {
 
   return (
     <div className="flex h-full flex-col bg-[#090B10] overflow-hidden">
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252B3A] bg-[#0D1018] px-4 py-2">
+      {/* Streamlined Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0C0F16]/90 px-4 py-2">
         <div className="flex flex-wrap items-center gap-2">
           {/* Direct vs Agent Mode Switcher */}
-          <div className="inline-flex rounded-lg border border-[#252B3A] bg-[#090B10] p-0.5 text-[11px]">
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => updateConvField({ mode: "direct" })}
-              className={`rounded-md px-2.5 py-1 flex items-center gap-1 cursor-pointer ${
+              className={`rounded-md px-2.5 py-1 flex items-center gap-1 transition-colors cursor-pointer ${
                 (activeConv?.mode ?? "direct") === "direct"
-                  ? "bg-[#191E2C] text-[#67DDF2] font-medium"
-                  : "text-[#9399AA]"
+                  ? "bg-white/[0.08] text-[#67DDF2] font-medium"
+                  : "text-[#8F96A8] hover:text-[#F3F4F8]"
               }`}
             >
               <Sparkles className="h-3 w-3" />
@@ -489,10 +490,10 @@ export function ChatView() {
             <button
               type="button"
               onClick={() => updateConvField({ mode: "agent" })}
-              className={`rounded-md px-2.5 py-1 flex items-center gap-1 cursor-pointer ${
+              className={`rounded-md px-2.5 py-1 flex items-center gap-1 transition-colors cursor-pointer ${
                 activeConv?.mode === "agent"
-                  ? "bg-[#A78BFA]/20 text-[#A78BFA] font-medium"
-                  : "text-[#9399AA]"
+                  ? "bg-[#A78BFA]/15 text-[#A78BFA] font-medium"
+                  : "text-[#8F96A8] hover:text-[#F3F4F8]"
               }`}
             >
               <Bot className="h-3 w-3" />
@@ -549,47 +550,51 @@ export function ChatView() {
 
           {/* Project Selector + Quick Import Folder */}
           <div className="flex items-center gap-1">
-            <Select
-              value={resolvedProjectId ?? ""}
-              onChange={(val) => {
-                const pid = val || null;
-                setActiveProjectId(pid);
-                if (pid) setWorkspaceSplitOpen(true);
-                updateConvField({
-                  projectId: pid,
-                  ...(pid && (activeConv?.mode ?? "direct") === "direct"
-                    ? {
-                        mode: "agent",
-                        activeAgentId:
-                          activeConv?.activeAgentId ??
-                          agents.find((a) => a.id === "tpl-coding")?.id ??
-                          agents[0]?.id ??
-                          null,
-                      }
-                    : {}),
-                });
-              }}
-            >
-              <option value="">{t("chat.noProjectScope")}</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
+            {projects.length > 0 && (
+              <Select
+                value={resolvedProjectId ?? ""}
+                onChange={(val) => {
+                  const pid = val || null;
+                  setActiveProjectId(pid);
+                  if (pid) setWorkspaceSplitOpen(true);
+                  updateConvField({
+                    projectId: pid,
+                    ...(pid && (activeConv?.mode ?? "direct") === "direct"
+                      ? {
+                          mode: "agent",
+                          activeAgentId:
+                            activeConv?.activeAgentId ??
+                            agents.find((a) => a.id === "tpl-coding")?.id ??
+                            agents[0]?.id ??
+                            null,
+                        }
+                      : {}),
+                  });
+                }}
+              >
+                <option value="">{t("chat.noProjectScope")}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            )}
             <Button
               type="button"
               size="sm"
-              variant="secondary"
+              variant="ghost"
               disabled={importingFolder}
               onClick={handleImportFolder}
               title={t("projects.importFolder")}
-              className="h-7 px-2.5 text-[11px]"
+              className="h-7 px-2 text-[11px]"
             >
               <FolderPlus className="h-3.5 w-3.5 text-[#67DDF2]" />
               <span className="hidden sm:inline">{t("projects.importFolder")}</span>
             </Button>
           </div>
+
+          <Separator orientation="vertical" className="hidden md:block h-4 bg-white/[0.08]" />
 
           {/* Review (Ask User) vs Turbo (Full Auto) Toggle */}
           <ExecutionModeToggle
@@ -1117,8 +1122,8 @@ export function ChatView() {
           </div>
 
           {/* Composer */}
-          <div className="border-t border-[#252B3A] bg-[#0D1018] p-3.5">
-            <div className="mx-auto max-w-4xl rounded-2xl border border-[#252B3A] bg-[#121622] p-3">
+          <div className="px-4 pb-4 pt-2 bg-gradient-to-t from-[#090B10] via-[#090B10] to-transparent">
+            <div className="mx-auto max-w-3xl rounded-2xl border border-white/[0.09] bg-[#111520] p-3 shadow-lg transition-colors focus-within:border-[#A78BFA]/45">
               {attachments.length > 0 && (
                 <div className="mb-2.5 flex flex-wrap gap-2">
                   {attachments.map((att) => (

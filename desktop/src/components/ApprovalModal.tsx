@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "motion/react";
 import { ShieldAlert, Terminal, CheckCircle2, XCircle, Globe, Server, Compass } from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
 import { useI18n } from "@/i18n";
@@ -32,9 +33,23 @@ export function ApprovalModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-[#A78BFA]/40 bg-[#121622] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#252B3A] px-5 py-4">
+    <AnimatePresence>
+      {current && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="w-full max-w-xl rounded-2xl border border-[#A78BFA]/30 bg-[#111520] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
               <ShieldAlert className="h-5 w-5" />
@@ -145,7 +160,7 @@ export function ApprovalModal() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#252B3A] px-5 py-3.5 bg-[#0D1018] rounded-b-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] px-5 py-3.5 bg-[#0C0F16] rounded-b-2xl">
           <Button variant="destructive" onClick={() => decide("deny")}>
             <XCircle className="h-3.5 w-3.5" />
             {t("approval.deny")}
@@ -163,7 +178,9 @@ export function ApprovalModal() {
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

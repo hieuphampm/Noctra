@@ -93,6 +93,21 @@ flutter analyze
 flutter test
 ```
 
+### C. Official Website (`web-ui/`)
+
+**Prerequisites**: Node.js 22+ and npm.
+
+```bash
+cd web-ui
+npm ci
+
+# Required checks before opening a PR:
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
 ---
 
 ## 5. Coding, Localization & Security Guidelines

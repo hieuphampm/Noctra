@@ -432,7 +432,7 @@ impl McpHubManager {
     }
 
     async fn reconnect_with_limit(&self, srv: &McpServer) -> AppResult<()> {
-        let limit = srv.max_reconnects.min(5).max(1);
+        let limit = srv.max_reconnects.clamp(1, 5);
         for attempt in 1..=limit {
             self.db.log_event(
                 "mcp",

@@ -1,8 +1,10 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
   Bot,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -33,6 +35,18 @@ import { pickAndImportProjectFolder } from "@/utils/importProject";
 import type { NavSection } from "@/types/noctra";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { ChatView } from "@/features/chat/ChatView";
 import { ProvidersView } from "@/features/providers/ProvidersView";
 import { AgentsView } from "@/features/agents/AgentsView";
@@ -299,22 +313,43 @@ export function AppShell() {
   const connectedSsh = sshServers.filter((s) => s.status === "connected");
   const enabledSkills = skills.filter((s) => s.enabled);
 
-  const navItems: Array<{
-    id: NavSection;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
+  const [connectionsOpen, setConnectionsOpen] = React.useState(true);
+  const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
+
+  const navGroups: Array<{
+    title: string;
+    items: Array<{
+      id: NavSection;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }>;
   }> = [
-    { id: "chat", label: t("nav.chat"), icon: MessageSquare },
-    { id: "agents", label: t("nav.agents"), icon: Bot },
-    { id: "mcp", label: t("nav.mcp"), icon: Plug },
-    { id: "ssh", label: t("nav.ssh"), icon: Server },
-    { id: "skills", label: t("nav.skills"), icon: Sparkles },
-    { id: "workflows", label: t("nav.workflows"), icon: GitBranch },
-    { id: "projects", label: t("nav.projects"), icon: FolderKanban },
-    { id: "files", label: t("nav.files"), icon: FolderOpen },
-    { id: "marketplace", label: t("nav.marketplace"), icon: Store },
-    { id: "providers", label: t("nav.providers"), icon: Cpu },
-    { id: "settings", label: t("nav.settings"), icon: Settings },
+    {
+      title: "Workspace",
+      items: [
+        { id: "chat", label: t("nav.chat"), icon: MessageSquare },
+        { id: "projects", label: t("nav.projects"), icon: FolderKanban },
+        { id: "files", label: t("nav.files"), icon: FolderOpen },
+      ],
+    },
+    {
+      title: "Automation",
+      items: [
+        { id: "agents", label: t("nav.agents"), icon: Bot },
+        { id: "mcp", label: t("nav.mcp"), icon: Plug },
+        { id: "ssh", label: t("nav.ssh"), icon: Server },
+        { id: "skills", label: t("nav.skills"), icon: Sparkles },
+        { id: "workflows", label: t("nav.workflows"), icon: GitBranch },
+      ],
+    },
+    {
+      title: "System",
+      items: [
+        { id: "marketplace", label: t("nav.marketplace"), icon: Store },
+        { id: "providers", label: t("nav.providers"), icon: Cpu },
+        { id: "settings", label: t("nav.settings"), icon: Settings },
+      ],
+    },
   ];
 
   const filteredConversations = conversations.filter((c) =>
@@ -332,11 +367,11 @@ export function AppShell() {
         {/* Left Sidebar */}
         <aside
           style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
-          className="relative flex shrink-0 flex-col border-r border-[#252B3A] bg-[#0D1018] transition-[width] duration-150 select-none"
+          className="relative flex shrink-0 flex-col border-r border-white/[0.07] bg-[#0C0F16] transition-[width] duration-150 select-none"
         >
           {/* Logo Header */}
           <div
-            className={`flex items-center border-b border-[#252B3A] px-3 py-3 ${
+            className={`flex items-center px-3 py-3 ${
               sidebarCollapsed ? "justify-center" : "justify-between"
             }`}
           >
@@ -346,133 +381,169 @@ export function AppShell() {
                   N
                 </div>
                 <div className="truncate">
-                  <div className="text-xs font-bold tracking-wider text-[#F3F4F8]">
+                  <div className="text-xs font-semibold tracking-wider text-[#F3F4F8]">
                     NOCTRA STUDIO
                   </div>
-                  <div className="text-[9px] text-[#9399AA] tracking-wide truncate">
+                  <div className="text-[10px] text-[#8F96A8] truncate">
                     {t("app.tagline")}
                   </div>
                 </div>
               </div>
             )}
-            <button
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              className="rounded-lg p-1 text-[#9399AA] hover:bg-[#191E2C] hover:text-[#F3F4F8] cursor-pointer"
-              title={t("app.toggleSidebar")}
-            >
-              {sidebarCollapsed ? (
-                <ChevronRight className="h-4 w-4" />
-              ) : (
-                <ChevronLeft className="h-4 w-4" />
-              )}
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                  className="rounded-lg p-1.5 text-[#8F96A8] hover:bg-white/[0.06] hover:text-[#F3F4F8] transition-colors cursor-pointer"
+                  title={t("app.toggleSidebar")}
+                >
+                  {sidebarCollapsed ? (
+                    <ChevronRight className="h-4 w-4" />
+                  ) : (
+                    <ChevronLeft className="h-4 w-4" />
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{t("app.toggleSidebar")}</TooltipContent>
+            </Tooltip>
           </div>
 
-          {/* New Chat & Import Folder Actions */}
-          <div className="p-2.5 space-y-1.5">
+          <Separator className="bg-white/[0.06]" />
+
+          {/* Primary Quick Actions (Single clean row) */}
+          <div className={`p-2.5 flex gap-1.5 ${sidebarCollapsed ? "flex-col" : "items-center"}`}>
             <Button
               onClick={handleNewChat}
-              className={sidebarCollapsed ? "w-full px-0" : "w-full justify-start"}
+              className={sidebarCollapsed ? "w-full px-0" : "flex-1 justify-start"}
               title={`${t("app.newChat")} (Ctrl+N)`}
             >
-              <MessageSquarePlus className="h-4 w-4 shrink-0" />
+              <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
               {!sidebarCollapsed && <span>{t("app.newChat")}</span>}
             </Button>
-            <Button
-              variant="secondary"
-              onClick={async () => {
-                if (!isTauriRuntime()) {
-                  setActiveSection("files");
-                  return;
-                }
-                await pickAndImportProjectFolder({
-                  qc,
-                  activeConv,
-                  providers,
-                  agents,
-                  openInChatSplit: true,
-                });
-              }}
-              className={sidebarCollapsed ? "w-full px-0" : "w-full justify-start"}
-              title={t("projects.importFolder")}
-            >
-              <FolderPlus className="h-4 w-4 shrink-0 text-[#67DDF2]" />
-              {!sidebarCollapsed && (
-                <span className="truncate">
-                  {activeProject ? activeProject.name : t("projects.importFolder")}
-                </span>
-              )}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={async () => {
+                    if (!isTauriRuntime()) {
+                      setActiveSection("files");
+                      return;
+                    }
+                    await pickAndImportProjectFolder({
+                      qc,
+                      activeConv,
+                      providers,
+                      agents,
+                      openInChatSplit: true,
+                    });
+                  }}
+                  className={sidebarCollapsed ? "w-full" : "shrink-0"}
+                  title={activeProject ? activeProject.name : t("projects.importFolder")}
+                  aria-label={t("projects.importFolder")}
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-[#67DDF2]" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                {activeProject ? activeProject.name : t("projects.importFolder")}
+              </TooltipContent>
+            </Tooltip>
           </div>
 
-          {/* Primary Navigation */}
-          <nav className="px-2 space-y-0.5">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveSection(item.id)}
-                  title={item.label}
-                  className={`flex w-full items-center rounded-lg py-1.5 text-xs transition-colors cursor-pointer ${
-                    sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
-                  } ${
-                    active
-                      ? "bg-[#191E2C] text-[#A78BFA] font-medium"
-                      : "text-[#9399AA] hover:bg-[#121622] hover:text-[#F3F4F8]"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
+          {/* Grouped Navigation */}
+          <nav className="px-2 pb-2 space-y-3 overflow-y-auto">
+            {navGroups.map((group, groupIdx) => (
+              <div key={group.title} className="space-y-0.5">
+                {!sidebarCollapsed ? (
+                  <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-[#8F96A8]/65">
+                    {group.title}
+                  </div>
+                ) : (
+                  groupIdx > 0 && <Separator className="my-1.5 bg-white/[0.06]" />
+                )}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeSection === item.id;
+                  const btn = (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveSection(item.id)}
+                      title={item.label}
+                      className={`flex w-full items-center rounded-lg py-1.5 text-xs transition-colors cursor-pointer ${
+                        sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
+                      } ${
+                        active
+                          ? "bg-[#A78BFA]/12 text-[#F3F4F8] font-medium"
+                          : "text-[#8F96A8] hover:bg-white/[0.04] hover:text-[#F3F4F8]"
+                      }`}
+                    >
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          active ? "text-[#A78BFA]" : ""
+                        }`}
+                      />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </button>
+                  );
+                  return sidebarCollapsed ? (
+                    <Tooltip key={item.id}>
+                      <TooltipTrigger asChild>{btn}</TooltipTrigger>
+                      <TooltipContent side="right">{item.label}</TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    btn
+                  );
+                })}
+              </div>
+            ))}
           </nav>
 
           {/* Searchable Conversations List */}
           {!sidebarCollapsed && (
-            <div className="mt-3 flex flex-1 flex-col overflow-hidden border-t border-[#252B3A]">
-              <div className="p-2.5">
+            <div className="mt-1 flex flex-1 min-h-0 flex-col border-t border-white/[0.06]">
+              <div className="p-2.5 pb-1.5">
                 <div className="relative">
-                  <Search className="h-3 w-3 text-[#9399AA] absolute left-2.5 top-2.5" />
+                  <Search className="h-3 w-3 text-[#8F96A8]/70 absolute left-2.5 top-2" />
                   <input
                     value={convSearch}
                     onChange={(e) => setConvSearch(e.target.value)}
                     placeholder={t("app.searchChats")}
-                    className="h-7 w-full rounded-lg border border-[#252B3A] bg-[#090B10] pl-7 pr-2 text-[11px] text-[#F3F4F8] placeholder:text-[#9399AA]/60 focus:border-[#A78BFA]/60 focus:outline-none"
+                    className="h-7 w-full rounded-lg border border-white/[0.07] bg-white/[0.03] pl-7 pr-2 text-[11px] text-[#F3F4F8] placeholder:text-[#8F96A8]/60 focus:border-[#A78BFA]/50 focus:outline-none"
                   />
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
-                {filteredConversations.map((c) => (
-                  <div
-                    key={c.id}
-                    onClick={() => {
-                      setActiveConvId(c.id);
-                      setActiveSection("chat");
-                    }}
-                    className={`group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] cursor-pointer ${
-                      activeConvId === c.id && activeSection === "chat"
-                        ? "bg-[#191E2C] text-[#F3F4F8]"
-                        : "text-[#9399AA] hover:bg-[#121622] hover:text-[#F3F4F8]"
-                    }`}
-                  >
-                    <span className="truncate">{c.title}</span>
-                    <button
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        await api.deleteConversation(c.id);
-                        if (activeConvId === c.id) setActiveConvId(null);
-                        qc.invalidateQueries({ queryKey: ["conversations"] });
+              <ScrollArea className="flex-1 px-2 pb-2">
+                <div className="space-y-0.5">
+                  {filteredConversations.map((c) => (
+                    <div
+                      key={c.id}
+                      onClick={() => {
+                        setActiveConvId(c.id);
+                        setActiveSection("chat");
                       }}
-                      className="opacity-0 group-hover:opacity-100 text-[#9399AA] hover:text-red-400"
+                      className={`group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] transition-colors cursor-pointer ${
+                        activeConvId === c.id && activeSection === "chat"
+                          ? "bg-white/[0.07] text-[#F3F4F8] font-medium"
+                          : "text-[#8F96A8] hover:bg-white/[0.04] hover:text-[#F3F4F8]"
+                      }`}
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                      <span className="truncate">{c.title}</span>
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await api.deleteConversation(c.id);
+                          if (activeConvId === c.id) setActiveConvId(null);
+                          qc.invalidateQueries({ queryKey: ["conversations"] });
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-[#8F96A8] hover:text-red-400 transition-opacity"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
             </div>
           )}
 
@@ -480,7 +551,7 @@ export function AppShell() {
           {!sidebarCollapsed && (
             <div
               onMouseDown={startResizeLeft}
-              className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[#A78BFA]/50"
+              className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[#A78BFA]/40 transition-colors"
             />
           )}
         </aside>
@@ -488,11 +559,17 @@ export function AppShell() {
         {/* Center Workspace */}
         <main className="flex-1 min-w-0 overflow-hidden bg-[#090B10] flex flex-col">
           {!isTauriRuntime() && (
-            <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-300">
+            <div className="border-b border-amber-500/20 bg-amber-500/[0.07] px-4 py-1.5 text-[11px] text-amber-300/90">
               {t("app.browserPreviewBanner")}
             </div>
           )}
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <motion.div
+            key={activeSection}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            className="flex-1 min-h-0 overflow-hidden"
+          >
             {activeSection === "chat" && <ChatView />}
             {activeSection === "providers" && <ProvidersView />}
             {activeSection === "agents" && <AgentsView />}
@@ -504,230 +581,273 @@ export function AppShell() {
             {activeSection === "files" && <ProjectsFilesView initialTab="files" />}
             {activeSection === "marketplace" && <MarketplaceView />}
             {activeSection === "settings" && <SettingsView />}
-          </div>
+          </motion.div>
         </main>
 
-        {/* Right Contextual Inspector */}
-        {inspectorVisible && (
-          <aside
-            style={{ width: inspectorWidth }}
-            className="relative flex shrink-0 flex-col border-l border-[#252B3A] bg-[#0D1018] overflow-y-auto"
-          >
-            <div
-              onMouseDown={startResizeRight}
-              className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[#A78BFA]/50"
-            />
-            <div className="flex items-center justify-between border-b border-[#252B3A] px-4 py-3">
-              <span className="text-xs font-semibold text-[#F3F4F8]">
-                {t("inspector.title")}
-              </span>
-              <button
-                onClick={() => setInspectorVisible(false)}
-                className="rounded p-1 text-[#9399AA] hover:bg-[#191E2C] hover:text-[#F3F4F8] cursor-pointer"
-              >
-                <PanelRightClose className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4 text-xs">
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#9399AA]">
-                    {t("inspector.currentModel")}
-                  </div>
-                  {providers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => openProviderPicker(null)}
-                      className="text-[10px] text-[#A78BFA] hover:underline cursor-pointer"
-                    >
-                      {t("providers.switchBtn")}
-                    </button>
-                  )}
-                </div>
-                <div className="font-medium text-[#F3F4F8]">
-                  {activeConv?.activeModel || activeProvider?.modelId || t("inspector.notConfigured")}
-                </div>
-                <div className="text-[11px] text-[#67DDF2]">
-                  {activeProvider?.name || t("inspector.noProvider")}
-                </div>
+        {/* Right Contextual Inspector (Clean flat sections + Collapsible) */}
+        <AnimatePresence initial={false}>
+          {inspectorVisible && (
+            <motion.aside
+              initial={{ opacity: 0, x: 16 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 16 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              style={{ width: inspectorWidth }}
+              className="relative flex shrink-0 flex-col border-l border-white/[0.07] bg-[#0C0F16] overflow-hidden"
+            >
+              <div
+                onMouseDown={startResizeRight}
+                className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[#A78BFA]/40 transition-colors z-10"
+              />
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+                <span className="text-xs font-semibold text-[#F3F4F8]">
+                  {t("inspector.title")}
+                </span>
+                <button
+                  onClick={() => setInspectorVisible(false)}
+                  className="rounded-lg p-1 text-[#8F96A8] hover:bg-white/[0.06] hover:text-[#F3F4F8] transition-colors cursor-pointer"
+                  aria-label="Close inspector"
+                >
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                </button>
               </div>
 
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#9399AA]">
-                  {t("inspector.activeAgent")}
-                </div>
-                {activeAgent ? (
-                  <>
-                    <div className="font-medium text-[#A78BFA]">{activeAgent.name}</div>
-                    <div className="text-[11px] text-[#9399AA]">{activeAgent.role}</div>
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      <Badge variant="violet">
-                        {activeAgent.enabledToolIds.length} {t("inspector.toolsCount")}
-                      </Badge>
-                      <Badge variant="cyan">
-                        {activeAgent.assignedSkillIds.length} {t("inspector.skillsCount")}
-                      </Badge>
+              <ScrollArea className="flex-1">
+                <div className="p-4 space-y-5 text-xs">
+                  {/* Core Session Context */}
+                  <section className="space-y-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-medium uppercase tracking-wider text-[#8F96A8]/80">
+                          {t("inspector.currentModel")}
+                        </span>
+                        {providers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openProviderPicker(null)}
+                            className="text-[10px] text-[#A78BFA] hover:underline cursor-pointer"
+                          >
+                            {t("providers.switchBtn")}
+                          </button>
+                        )}
+                      </div>
+                      <div className="font-medium text-[#F3F4F8] truncate">
+                        {activeConv?.activeModel || activeProvider?.modelId || t("inspector.notConfigured")}
+                      </div>
+                      <div className="text-[11px] text-[#67DDF2]/90">
+                        {activeProvider?.name || t("inspector.noProvider")}
+                      </div>
                     </div>
-                  </>
-                ) : (
-                  <div className="text-[11px] text-[#9399AA]">
-                    {activeConv?.mode === "agent"
-                      ? t("inspector.noAgentSelected")
-                      : t("inspector.directModeHint")}
-                  </div>
-                )}
-              </div>
 
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase tracking-wider text-[#9399AA]">
-                    {t("inspector.connectedMcp")}
-                  </span>
-                  <Badge variant={connectedMcp.length > 0 ? "success" : "default"}>
-                    {connectedMcp.length}/{mcpServers.length}
-                  </Badge>
-                </div>
-                {connectedMcp.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between text-[11px] text-[#F3F4F8]"
+                    <Separator className="bg-white/[0.06]" />
+
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[#8F96A8]/80">
+                        {t("inspector.activeAgent")}
+                      </div>
+                      {activeAgent ? (
+                        <>
+                          <div className="font-medium text-[#A78BFA]">{activeAgent.name}</div>
+                          <div className="text-[11px] text-[#8F96A8]">{activeAgent.role}</div>
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            <Badge variant="violet">
+                              {activeAgent.enabledToolIds.length} {t("inspector.toolsCount")}
+                            </Badge>
+                            <Badge variant="cyan">
+                              {activeAgent.assignedSkillIds.length} {t("inspector.skillsCount")}
+                            </Badge>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[11px] text-[#8F96A8]">
+                          {activeConv?.mode === "agent"
+                            ? t("inspector.noAgentSelected")
+                            : t("inspector.directModeHint")}
+                        </div>
+                      )}
+                    </div>
+
+                    <Separator className="bg-white/[0.06]" />
+
+                    {/* Compact Security & Execution Rows */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[#8F96A8]/80">
+                        <Shield className="h-3 w-3 text-[#67DDF2]" />
+                        {t("inspector.securityContext")}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#8F96A8]">{t("inspector.mode")}</span>
+                        <span className="text-[#F3F4F8] capitalize">{activeConv?.mode ?? "direct"}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#8F96A8]">Approval</span>
+                        <Badge variant={activeExecMode === "turbo" ? "success" : "warning"}>
+                          {activeExecMode === "turbo" ? t("mode.turbo") : t("mode.review")}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#8F96A8]">{t("internet.inspectorLabel")}</span>
+                        <Badge variant={activeInternetMode ? "cyan" : "default"}>
+                          {activeInternetMode ? t("internet.on") : t("internet.off")}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#8F96A8]">{t("inspector.execution")}</span>
+                        <span className="text-[#F3F4F8]">
+                          {runningTasks > 0
+                            ? `${runningTasks} ${t("inspector.active")}`
+                            : t("inspector.idle")}
+                        </span>
+                      </div>
+                    </div>
+                  </section>
+
+                  <Separator className="bg-white/[0.06]" />
+
+                  {/* Collapsible Connections (MCP, SSH, Browser) */}
+                  <Collapsible open={connectionsOpen} onOpenChange={setConnectionsOpen}>
+                    <CollapsibleTrigger className="flex w-full items-center justify-between text-[10px] font-medium uppercase tracking-wider text-[#8F96A8] hover:text-[#F3F4F8] transition-colors cursor-pointer">
+                      <span>Connections</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-[#8F96A8]">
+                          {connectedMcp.length + connectedSsh.length}
+                        </span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                            connectionsOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="mt-3 space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[#8F96A8]">{t("inspector.connectedMcp")}</span>
+                          <Badge variant={connectedMcp.length > 0 ? "success" : "default"}>
+                            {connectedMcp.length}/{mcpServers.length}
+                          </Badge>
+                        </div>
+                        {connectedMcp.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between pl-2 text-[11px] text-[#F3F4F8]"
+                          >
+                            <span className="truncate">{s.name}</span>
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          </div>
+                        ))}
+                        {connectedMcp.length === 0 && (
+                          <div className="text-[11px] text-[#8F96A8]/75">
+                            {t("inspector.noLiveConnections")}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[#8F96A8]">{t("ssh.inspectorTitle")}</span>
+                          <Badge variant={connectedSsh.length > 0 ? "success" : "default"}>
+                            {connectedSsh.length}/{sshServers.length}
+                          </Badge>
+                        </div>
+                        {connectedSsh.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between pl-2 text-[11px] text-[#F3F4F8]"
+                          >
+                            <span className="truncate font-mono">
+                              {s.username}@{s.host}
+                            </span>
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="flex items-center gap-1.5 text-[#8F96A8]">
+                            <Compass className="h-3 w-3 text-[#67DDF2]" />
+                            {t("browser.inspectorTitle")}
+                          </span>
+                          <Badge variant={activeBrowserSession?.currentUrl ? "cyan" : "default"}>
+                            {activeBrowserSession?.currentUrl
+                              ? t("browser.inspectorActive")
+                              : "/browser"}
+                          </Badge>
+                        </div>
+                        {activeBrowserSession?.currentUrl ? (
+                          <div
+                            className="text-[11px] font-mono text-[#67DDF2] truncate pl-2"
+                            title={activeBrowserSession.currentUrl}
+                          >
+                            {activeBrowserSession.currentUrl}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-[#8F96A8]/75">
+                            {t("browser.inspectorIdle")}
+                          </div>
+                        )}
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+
+                  <Separator className="bg-white/[0.06]" />
+
+                  {/* Collapsible Skills & Project */}
+                  <Collapsible
+                    open={workspaceOpen || Boolean(activeProject)}
+                    onOpenChange={setWorkspaceOpen}
                   >
-                    <span className="truncate">{s.name}</span>
-                    <span className="text-emerald-400">●</span>
-                  </div>
-                ))}
-                {connectedMcp.length === 0 && (
-                  <div className="text-[11px] text-[#9399AA]">
-                    {t("inspector.noLiveConnections")}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase tracking-wider text-[#9399AA]">
-                    {t("ssh.inspectorTitle")}
-                  </span>
-                  <Badge variant={connectedSsh.length > 0 ? "success" : "default"}>
-                    {connectedSsh.length}/{sshServers.length}
-                  </Badge>
+                    <CollapsibleTrigger className="flex w-full items-center justify-between text-[10px] font-medium uppercase tracking-wider text-[#8F96A8] hover:text-[#F3F4F8] transition-colors cursor-pointer">
+                      <span>{t("inspector.enabledSkills")}</span>
+                      <span className="flex items-center gap-1.5">
+                        <Badge variant="violet">{enabledSkills.length}</Badge>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                            workspaceOpen || Boolean(activeProject) ? "rotate-180" : ""
+                          }`}
+                        />
+                      </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="mt-3 space-y-3">
+                      <div className="flex flex-wrap gap-1">
+                        {enabledSkills.slice(0, 8).map((sk) => (
+                          <Badge key={sk.id} variant="default">
+                            {sk.name}
+                          </Badge>
+                        ))}
+                        {enabledSkills.length === 0 && (
+                          <span className="text-[11px] text-[#8F96A8]/75">None enabled</span>
+                        )}
+                      </div>
+                      {activeProject && (
+                        <div className="pt-2 border-t border-white/[0.06] space-y-0.5">
+                          <div className="text-[10px] uppercase tracking-wider text-[#8F96A8]/80">
+                            Active Project
+                          </div>
+                          <div className="text-[#67DDF2] font-medium truncate">
+                            {activeProject.name}
+                          </div>
+                          <div className="text-[10px] font-mono text-[#8F96A8] truncate">
+                            {activeProject.rootPath}
+                          </div>
+                        </div>
+                      )}
+                    </CollapsibleContent>
+                  </Collapsible>
                 </div>
-                {connectedSsh.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between text-[11px] text-[#F3F4F8]"
-                  >
-                    <span className="truncate font-mono">
-                      {s.username}@{s.host}
-                    </span>
-                    <span className="text-emerald-400">●</span>
-                  </div>
-                ))}
-                {connectedSsh.length === 0 && (
-                  <div className="text-[11px] text-[#9399AA]">
-                    {t("inspector.noLiveConnections")}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[#9399AA]">
-                    <Compass className="h-3 w-3 text-[#67DDF2]" />
-                    {t("browser.inspectorTitle")}
-                  </span>
-                  <Badge variant={activeBrowserSession?.currentUrl ? "cyan" : "default"}>
-                    {activeBrowserSession?.currentUrl
-                      ? t("browser.inspectorActive")
-                      : "/browser"}
-                  </Badge>
-                </div>
-                {activeBrowserSession?.currentUrl ? (
-                  <>
-                    <div className="text-[11px] font-mono text-[#67DDF2] truncate" title={activeBrowserSession.currentUrl}>
-                      {activeBrowserSession.currentUrl}
-                    </div>
-                    <div className="text-[10px] text-[#9399AA] truncate">
-                      {activeBrowserSession.pageTitle} • {activeBrowserSession.elements.length}{" "}
-                      {t("browser.bannerElements")}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[11px] text-[#9399AA]">
-                    {t("browser.inspectorIdle")}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase tracking-wider text-[#9399AA]">
-                    {t("inspector.enabledSkills")}
-                  </span>
-                  <Badge variant="violet">{enabledSkills.length}</Badge>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {enabledSkills.slice(0, 8).map((sk) => (
-                    <Badge key={sk.id} variant="default">
-                      {sk.name}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#252B3A] bg-[#121622] p-3 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[#9399AA]">
-                  <Shield className="h-3 w-3 text-[#67DDF2]" />
-                  {t("inspector.securityContext")}
-                </div>
-                <div className="text-[11px] text-[#9399AA]">
-                  {t("inspector.mode")}:{" "}
-                  <span className="text-[#F3F4F8]">{activeConv?.mode ?? "direct"}</span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-[#9399AA]">
-                  <span>Approval Mode:</span>
-                  <Badge variant={activeExecMode === "turbo" ? "success" : "warning"}>
-                    {activeExecMode === "turbo" ? t("mode.turbo") : t("mode.review")}
-                  </Badge>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-[#9399AA]">
-                  <span>{t("internet.inspectorLabel")}:</span>
-                  <Badge variant={activeInternetMode ? "cyan" : "default"}>
-                    {activeInternetMode ? t("internet.on") : t("internet.off")}
-                  </Badge>
-                </div>
-                {activeProject && (
-                  <div className="text-[11px] text-[#9399AA] pt-1 border-t border-[#252B3A]">
-                    <div className="text-[10px] uppercase tracking-wider">Active Project</div>
-                    <div className="text-[#67DDF2] font-medium truncate">
-                      {activeProject.name}
-                    </div>
-                    <div className="text-[10px] font-mono truncate opacity-80">
-                      {activeProject.rootPath}
-                    </div>
-                  </div>
-                )}
-                <div className="text-[11px] text-[#9399AA]">
-                  {t("inspector.execution")}:{" "}
-                  <span className="text-[#F3F4F8]">
-                    {runningTasks > 0
-                      ? `${runningTasks} ${t("inspector.active")}`
-                      : t("inspector.idle")}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </aside>
-        )}
+              </ScrollArea>
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Local Developer Console Drawer */}
       <DevConsoleDrawer />
 
-      {/* Bottom Status Bar */}
-      <footer className="flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden border-t border-[#252B3A] bg-[#0D1018] px-3 text-[11px] text-[#9399AA] select-none">
-        <div className="flex min-w-0 items-center gap-4">
+      {/* Streamlined Bottom Status Bar */}
+      <footer className="flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden border-t border-white/[0.07] bg-[#0C0F16] px-3 text-[11px] text-[#8F96A8] select-none">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             onClick={() => {
               if (providers.length > 0) {
@@ -736,43 +856,44 @@ export function AppShell() {
                 setActiveSection("providers");
               }
             }}
-            className="flex min-w-0 items-center gap-1.5 hover:text-[#F3F4F8] cursor-pointer"
+            className="flex min-w-0 items-center gap-1.5 hover:text-[#F3F4F8] transition-colors cursor-pointer"
             title={t("providers.pickerTitle")}
           >
             <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 activeProvider ? "bg-emerald-400" : "bg-amber-400"
               }`}
             />
-            <span className="truncate max-w-[160px]">
+            <span className="truncate max-w-[140px]">
               {activeProvider ? activeProvider.name : t("status.noProvider")}
             </span>
           </button>
 
-          <span className="text-[#67DDF2] truncate max-w-[180px]">
+          <span className="text-[#67DDF2]/90 truncate max-w-[170px]">
             {activeConv?.activeModel || activeProvider?.modelId || "—"}
           </span>
 
-          {activeProject && (
+          <Separator orientation="vertical" className="h-3 bg-white/[0.1]" />
+
+          <button
+            onClick={() => setActiveSection("mcp")}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap hover:text-[#F3F4F8] transition-colors cursor-pointer"
+          >
+            <Plug className="h-3 w-3 text-[#A78BFA]" />
+            <span>
+              MCP: {connectedMcp.length} {t("status.mcpConnected")}
+            </span>
+          </button>
+
+          {connectedSsh.length > 0 && (
             <button
-              onClick={() => setActiveSection("files")}
-              className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[#67DDF2] hover:underline cursor-pointer max-w-[160px]"
-              title={activeProject.rootPath}
+              onClick={() => setActiveSection("ssh")}
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap text-emerald-400 hover:text-emerald-300 cursor-pointer"
             >
-              <FolderOpen className="h-3 w-3 shrink-0" />
-              <span className="truncate">{activeProject.name}</span>
+              <Server className="h-3 w-3" />
+              <span>SSH: {connectedSsh.length}</span>
             </button>
           )}
-
-          <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-              activeExecMode === "turbo"
-                ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-amber-500/15 text-amber-300"
-            }`}
-          >
-            {activeExecMode === "turbo" ? t("mode.turbo") : t("mode.review")}
-          </span>
 
           {activeInternetMode && (
             <button
@@ -780,7 +901,7 @@ export function AppShell() {
                 setSettingsSection("internet");
                 setActiveSection("settings");
               }}
-              className="flex shrink-0 items-center gap-1 rounded bg-[#67DDF2]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#67DDF2] hover:bg-[#67DDF2]/25 cursor-pointer"
+              className="flex shrink-0 items-center gap-1 rounded bg-[#67DDF2]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#67DDF2] hover:bg-[#67DDF2]/20 cursor-pointer"
               title={t("internet.bannerConfigure")}
             >
               <Globe className="h-3 w-3" />
@@ -791,54 +912,32 @@ export function AppShell() {
           {activeBrowserSession?.currentUrl && (
             <button
               onClick={() => setActiveSection("chat")}
-              className="flex shrink-0 items-center gap-1 rounded bg-[#67DDF2]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#67DDF2] hover:bg-[#67DDF2]/25 cursor-pointer max-w-[180px]"
+              className="flex shrink-0 items-center gap-1 rounded bg-[#67DDF2]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#67DDF2] hover:bg-[#67DDF2]/20 cursor-pointer"
               title={activeBrowserSession.currentUrl}
             >
               <Compass className="h-3 w-3 shrink-0" />
-              <span className="truncate">/browser</span>
+              <span>/browser</span>
             </button>
           )}
 
-          <button
-            onClick={() => setActiveSection("mcp")}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap hover:text-[#F3F4F8] cursor-pointer"
-          >
-            <Plug className="h-3 w-3 text-[#A78BFA]" />
-            <span>
-              MCP: {connectedMcp.length} {t("status.mcpConnected")}
+          {runningTasks > 0 && (
+            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[#A78BFA]">
+              <Activity className="h-3 w-3" />
+              <span>
+                {t("status.tasks")}: {runningTasks}
+              </span>
             </span>
-          </button>
-
-          <button
-            onClick={() => setActiveSection("ssh")}
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap cursor-pointer ${
-              connectedSsh.length > 0
-                ? "text-emerald-400 hover:text-emerald-300"
-                : "hover:text-[#F3F4F8]"
-            }`}
-          >
-            <Server className="h-3 w-3" />
-            <span>
-              SSH: {connectedSsh.length}
-            </span>
-          </button>
-
-          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <Activity className="h-3 w-3" />
-            <span>
-              {t("status.tasks")}: {runningTasks}
-            </span>
-          </span>
+          )}
 
           {lastTokenUsage && (
-            <span className="shrink-0 whitespace-nowrap">
+            <span className="shrink-0 whitespace-nowrap opacity-80">
               {t("status.tokens")}: {lastTokenUsage.totalTokens}
             </span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
-          <span>
+          <span className="hidden md:inline text-[#8F96A8]/75">
             {activeProvider
               ? isLocalEndpoint
                 ? t("status.localEndpoint")
@@ -847,13 +946,13 @@ export function AppShell() {
           </span>
           <button
             onClick={() => setCommandPaletteOpen(true)}
-            className="hover:text-[#F3F4F8] cursor-pointer"
+            className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[10px] hover:text-[#F3F4F8] cursor-pointer"
           >
             Ctrl+K
           </button>
           <button
             onClick={() => setDevConsoleOpen(!devConsoleOpen)}
-            className={`flex items-center gap-1 cursor-pointer ${
+            className={`flex items-center gap-1 transition-colors cursor-pointer ${
               devConsoleOpen ? "text-[#67DDF2]" : "hover:text-[#F3F4F8]"
             }`}
           >
@@ -863,7 +962,7 @@ export function AppShell() {
           {!inspectorVisible && (
             <button
               onClick={() => setInspectorVisible(true)}
-              className="flex items-center gap-1 hover:text-[#F3F4F8] cursor-pointer"
+              className="flex items-center gap-1 hover:text-[#F3F4F8] transition-colors cursor-pointer"
             >
               <PanelRightOpen className="h-3 w-3" />
               <span>{t("status.inspector")}</span>

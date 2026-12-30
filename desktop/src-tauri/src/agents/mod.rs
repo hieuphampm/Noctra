@@ -959,11 +959,7 @@ impl AgentRuntime {
                     // Sensitive browser actions (payments, binding form submissions, deletions, account changes)
                     // ALWAYS require explicit user confirmation unless pre-authorized by rule.
                     mode != "always" && mode != "session"
-                } else if is_turbo {
-                    false
-                } else if mode == "always" || mode == "session" {
-                    false
-                } else if is_builtin_browser {
+                } else if is_turbo || mode == "always" || mode == "session" || is_builtin_browser {
                     false
                 } else if is_builtin_project {
                     // In Review mode, read-only project exploration runs smoothly; mutating edits always ask user.

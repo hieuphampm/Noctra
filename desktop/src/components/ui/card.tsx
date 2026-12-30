@@ -11,7 +11,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-xl border border-[#252B3A] bg-[#121622] shadow-sm",
+        "rounded-xl border border-white/[0.07] bg-[#111520]/90",
         className
       )}
     >
@@ -76,7 +76,7 @@ export function Select({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={cn(
-        "h-8 rounded-lg border border-[#252B3A] bg-[#090B10] px-2.5 text-xs text-[#F3F4F8] focus:border-[#A78BFA]/70 focus:outline-none",
+        "h-8 rounded-lg border border-white/[0.08] bg-[#0B0E15] px-2.5 text-xs text-[#F3F4F8] transition-colors hover:border-white/[0.15] focus:border-[#A78BFA]/60 focus:outline-none",
         className
       )}
     >

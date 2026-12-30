@@ -42,7 +42,8 @@ export function slugifyHeading(text: string): string {
   return text
     .toLowerCase()
     .trim()
-    .replace(/[`*_~()[\]{}<>.,:;!?'"/\\]/g, "")
+    .replace(/&/g, " ")
+    .replace(/[`*_~()[\]{}<>.,:;!?;'"/\\]/g, "")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-");
 }

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Bot,
   Cpu,
@@ -41,8 +42,6 @@ export function CommandPalette({
   React.useEffect(() => {
     if (open) setQuery("");
   }, [open]);
-
-  if (!open) return null;
 
   const go = (s: NavSection) => {
     setSection(s);
@@ -147,55 +146,67 @@ export function CommandPalette({
   );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 backdrop-blur-sm pt-20 px-4"
-      onClick={() => setOpen(false)}
-    >
-      <div
-        className="w-full max-w-lg rounded-2xl border border-[#252B3A] bg-[#121622] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2.5 border-b border-[#252B3A] px-4 py-3">
-          <Search className="h-4 w-4 text-[#A78BFA]" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(false);
-              if (e.key === "Enter" && filtered[0]) filtered[0].action();
-            }}
-            placeholder={t("cmd.placeholder")}
-            className="w-full bg-transparent text-sm text-[#F3F4F8] placeholder:text-[#9399AA] focus:outline-none"
-          />
-          <span className="rounded border border-[#252B3A] bg-[#090B10] px-1.5 py-0.5 text-[10px] text-[#9399AA]">
-            ESC
-          </span>
-        </div>
-        <div className="max-h-80 overflow-y-auto p-2 space-y-0.5">
-          {filtered.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                onClick={item.action}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-[#F3F4F8] hover:bg-[#191E2C] transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4 text-[#A78BFA]" />
-                  <span>{item.label}</span>
-                </span>
-                <span className="text-[11px] text-[#9399AA]">{item.hint}</span>
-              </button>
-            );
-          })}
-          {filtered.length === 0 && (
-            <div className="py-6 text-center text-xs text-[#9399AA]">
-              {t("cmd.noMatch")}
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-sm pt-20 px-4"
+          onClick={() => setOpen(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: -8 }}
+            transition={{ duration: 0.15, ease: "easeOut" }}
+            className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#111520] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4 py-3">
+              <Search className="h-4 w-4 text-[#A78BFA]" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setOpen(false);
+                  if (e.key === "Enter" && filtered[0]) filtered[0].action();
+                }}
+                placeholder={t("cmd.placeholder")}
+                className="w-full bg-transparent text-sm text-[#F3F4F8] placeholder:text-[#8F96A8] focus:outline-none"
+              />
+              <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#8F96A8]">
+                ESC
+              </span>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+            <div className="max-h-80 overflow-y-auto p-2 space-y-0.5">
+              {filtered.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={item.action}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-[#F3F4F8] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 text-[#A78BFA]" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span className="text-[11px] text-[#8F96A8]">{item.hint}</span>
+                  </button>
+                );
+              })}
+              {filtered.length === 0 && (
+                <div className="py-6 text-center text-xs text-[#8F96A8]">
+                  {t("cmd.noMatch")}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

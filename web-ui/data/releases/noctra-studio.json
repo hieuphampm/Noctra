@@ -11,15 +11,15 @@
       "published": true,
       "status": "published",
       "statusLabel": "Pre-Release",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "architecture": "x64",
-      "fileSize": "10.90 MB",
-      "releaseDate": "2026-11-22",
+      "fileSize": "11.15 MB",
+      "releaseDate": "2026-12-30",
       "minRequirements": "Windows 10 / 11 (64-bit) with WebView2 Runtime",
       "changelogHref": "/changelog",
-      "sha256": "DDC960659BF816614871324E93748C3B7A9D414D718AE30EB9C8CFEE4F160CD2",
+      "sha256": "5A6797AA0D6DF96E01C56F621023394C2E88E829E3455B61DE59B1D103BC31E1",
       "signatureInfo": "Unsigned build — verify SHA-256 checksum before running",
-      "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.3-pre/NOCTRA.STUDIO_0.1.3_x64-setup.exe"
+      "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.4-pre/NOCTRA.STUDIO_0.1.4_x64-setup.exe"
     },
     {
       "id": "windows-msi",
@@ -29,15 +29,15 @@
       "published": true,
       "status": "published",
       "statusLabel": "Pre-Release",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "architecture": "x64",
-      "fileSize": "15.67 MB",
-      "releaseDate": "2026-11-22",
+      "fileSize": "16.24 MB",
+      "releaseDate": "2026-12-30",
       "minRequirements": "Windows 10 / 11 (64-bit) with WebView2 Runtime",
       "changelogHref": "/changelog",
-      "sha256": "4255998B4A12A4E32F1D9D2A9FA03D66F154A455CE3024CB264836B567E2F93C",
+      "sha256": "004C24839F8C90EA55588341796117F200FB865386B27EE09A5988B8130B826B",
       "signatureInfo": "Unsigned build — verify SHA-256 checksum before running",
-      "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.3-pre/NOCTRA.STUDIO_0.1.3_x64_en-US.msi"
+      "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.4-pre/NOCTRA.STUDIO_0.1.4_x64_en-US.msi"
     },
     {
       "id": "macos-installer",

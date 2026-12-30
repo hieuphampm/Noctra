@@ -20,7 +20,7 @@ export function ExecutionModeToggle({
     <div
       role="group"
       aria-label="Execution Mode"
-      className="inline-flex items-center rounded-lg border border-[#252B3A] bg-[#090B10] p-0.5 text-[11px]"
+      className="inline-flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px]"
     >
       <button
         type="button"

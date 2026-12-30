@@ -1,0 +1,22 @@
+---
+version: "v0.1.4-pre"
+releaseDate: "2026-12-30"
+product: "NOCTRA STUDIO"
+isSampleData: false
+summary: "Decluttered desktop UI built with official shadcn/ui primitives and Motion animations, real device browser control via cua-driver in /browser, and hardened monorepo CI/CD and dependency security."
+added:
+  - "Official shadcn/ui primitives (`Separator`, `Tooltip`, `ScrollArea`, `Collapsible`) and Motion (`motion/react`) transitions for panels, modals, Command Palette, and section switching."
+  - "Real device browser control via `cua-driver` inside `/browser` sessions."
+  - "Root GitHub Actions CI workflow covering Desktop, Android, and Web UI, plus Dependabot weekly checks and automated Web UI tests."
+improvements:
+  - "Grouped Sidebar navigation into Workspace, Automation, and System sections with a single-row quick action bar and collapsed icon tooltips."
+  - "Replaced the 7 stacked bordered cards in the Contextual Inspector with a flat, scannable layout using Collapsible sections and subtle separators."
+  - "Streamlined the Chat top toolbar, bottom Status Bar, and floating-style Composer with toned-down translucent borders while preserving NOCTRA's dark obsidian + violet/cyan palette."
+  - "Upgraded npm dependencies across Desktop and Web UI to resolve all reported security advisories (0 vulnerabilities)."
+bugFixes:
+  - "Moved the cross-platform Tauri release workflow to `.github/workflows/release.yml` so GitHub Actions triggers on version tags."
+  - "Fixed MDX heading anchor slugification when headings contain `&`."
+breakingChanges: []
+---
+
+NOCTRA STUDIO `v0.1.4-pre` focuses on visual clarity and engineering hygiene: a calmer, less cluttered desktop workspace powered by official **shadcn/ui** components and **Motion**, real device browser automation via `cua-driver`, and automated CI/CD across the entire monorepo.
