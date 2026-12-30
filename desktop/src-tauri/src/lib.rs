@@ -90,6 +90,7 @@ pub fn run() {
             commands::delete_provider,
             commands::test_provider_connection_cmd,
             commands::fetch_provider_models_cmd,
+            commands::detect_google_ai_studio_models_cmd,
             commands::list_conversations,
             commands::create_conversation,
             commands::update_conversation,

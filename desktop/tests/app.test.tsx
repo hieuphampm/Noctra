@@ -309,4 +309,23 @@ describe("NOCTRA STUDIO UI & Store", () => {
       screen.getByText("Submit form 'form-1' on 'https://example.com/checkout'")
     ).toBeInTheDocument();
   });
+
+  it("supports Google AI Studio API Key connection method with auto-detect models in AI Providers", () => {
+    render(<App />);
+    fireEvent.click(screen.getByText("AI Providers"));
+    expect(screen.getByText("OpenAI-Compatible API")).toBeInTheDocument();
+    expect(screen.getByText("Google AI Studio (API Key)")).toBeInTheDocument();
+
+    // Switch to Google AI Studio mode
+    fireEvent.click(screen.getByText("Google AI Studio (API Key)"));
+    expect(
+      screen.getByPlaceholderText(/Paste your AIza\.\.\. key from Google AI Studio/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue("https://generativelanguage.googleapis.com/v1beta/openai")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Auto-Detect Models/i })
+    ).toBeInTheDocument();
+  });
 });

@@ -145,6 +145,166 @@ fn build_headers(provider: &AiProvider, api_key: Option<&str>) -> AppResult<Head
     Ok(headers)
 }
 
+pub const GOOGLE_AI_STUDIO_OPENAI_BASE_URL: &str =
+    "https://generativelanguage.googleapis.com/v1beta/openai";
+const GOOGLE_AI_STUDIO_MODELS_URL: &str =
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
+
+pub fn is_google_ai_studio_url(base_url: &str) -> bool {
+    url::Url::parse(base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|host| host == "generativelanguage.googleapis.com")
+}
+
+fn clean_google_model_id(raw: &str) -> String {
+    raw.trim()
+        .strip_prefix("models/")
+        .unwrap_or(raw.trim())
+        .to_string()
+}
+
+fn google_model_priority(id: &str) -> (u8, String) {
+    let lower = id.to_ascii_lowercase();
+    let rank = if lower == "gemini-2.5-flash" {
+        0
+    } else if lower == "gemini-2.5-pro" {
+        1
+    } else if lower.starts_with("gemini-2.5-") {
+        2
+    } else if lower == "gemini-2.0-flash" {
+        3
+    } else if lower.starts_with("gemini-2.") {
+        4
+    } else if lower.starts_with("gemini-1.5-") {
+        5
+    } else if lower.starts_with("gemini-") {
+        6
+    } else {
+        7
+    };
+    (rank, lower)
+}
+
+pub async fn fetch_google_ai_studio_models(
+    api_key: &str,
+    timeout_secs: u64,
+    redactor: &SecretRedactor,
+) -> AppResult<Vec<String>> {
+    fetch_google_ai_studio_models_from_endpoint(
+        GOOGLE_AI_STUDIO_MODELS_URL,
+        api_key,
+        timeout_secs,
+        redactor,
+    )
+    .await
+}
+
+async fn fetch_google_ai_studio_models_from_endpoint(
+    endpoint_url: &str,
+    api_key: &str,
+    timeout_secs: u64,
+    redactor: &SecretRedactor,
+) -> AppResult<Vec<String>> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err(AppError::Validation(
+            "Google AI Studio API key is required to detect models".into(),
+        ));
+    }
+    redactor.register_secret(key);
+
+    let client = build_http_client(endpoint_url, timeout_secs.max(5))?;
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    let key_val = HeaderValue::from_str(key).map_err(|e| {
+        AppError::Validation(format!("Invalid Google AI Studio API key characters: {e}"))
+    })?;
+    headers.insert(HeaderName::from_static("x-goog-api-key"), key_val);
+
+    let resp = client
+        .get(endpoint_url)
+        .headers(headers)
+        .send()
+        .await
+        .map_err(|e| {
+            AppError::Provider(redactor.redact(&format!(
+                "Failed to connect to Google AI Studio: {e}"
+            )))
+        })?;
+
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| AppError::Provider(redactor.redact(&e.to_string())))?;
+
+    if !status.is_success() {
+        return Err(AppError::Provider(redactor.redact(&format!(
+            "Google AI Studio /v1beta/models returned {}",
+            format_http_error(status.as_u16(), &body)
+        ))));
+    }
+
+    let json: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
+        AppError::Provider("Google AI Studio returned non-JSON response from /v1beta/models".into())
+    })?;
+
+    let arr = json
+        .get("models")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            AppError::Provider(
+                "Google AI Studio response missing 'models' array".into(),
+            )
+        })?;
+
+    let mut ids: Vec<String> = arr
+        .iter()
+        .filter_map(|item| {
+            let raw_name = item
+                .get("name")
+                .or_else(|| item.get("id"))
+                .and_then(|v| v.as_str())?;
+            let id = clean_google_model_id(raw_name);
+            if id.is_empty() {
+                return None;
+            }
+            if let Some(methods) = item
+                .get("supportedGenerationMethods")
+                .and_then(|v| v.as_array())
+            {
+                let supports_chat = methods
+                    .iter()
+                    .any(|m| m.as_str() == Some("generateContent"));
+                if !supports_chat {
+                    return None;
+                }
+            }
+            let lower = id.to_ascii_lowercase();
+            if lower.contains("embedding")
+                || lower.starts_with("aqa")
+                || lower.starts_with("imagen")
+                || lower.starts_with("veo")
+            {
+                return None;
+            }
+            Some(id)
+        })
+        .collect();
+
+    ids.sort_by_key(|id| google_model_priority(id));
+    ids.dedup();
+
+    if ids.is_empty() {
+        return Err(AppError::Provider(
+            "Connected to Google AI Studio, but no generateContent models were returned for this API key".into(),
+        ));
+    }
+
+    Ok(ids)
+}
+
 pub async fn fetch_models(
     provider: &AiProvider,
     creds: &CredentialStore,
@@ -152,6 +312,17 @@ pub async fn fetch_models(
 ) -> AppResult<Vec<String>> {
     let api_key = creds.get_secret(&provider_secret_key(&provider.id))?;
     let base_url = normalize_base_url(&provider.base_url);
+
+    if is_google_ai_studio_url(&base_url) {
+        if let Some(key) = api_key.as_deref().filter(|k| !k.trim().is_empty()) {
+            if let Ok(models) =
+                fetch_google_ai_studio_models(key, provider.timeout_secs.max(5), redactor).await
+            {
+                return Ok(models);
+            }
+        }
+    }
+
     let client = build_http_client(&base_url, provider.timeout_secs.max(5))?;
 
     let headers = build_headers(provider, api_key.as_deref())?;
@@ -184,7 +355,12 @@ pub async fn fetch_models(
     if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
         let mut ids: Vec<String> = arr
             .iter()
-            .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(String::from))
+            .filter_map(|item| {
+                item.get("id")
+                    .and_then(|v| v.as_str())
+                    .map(clean_google_model_id)
+            })
+            .filter(|id| !id.is_empty())
             .collect();
         ids.sort();
         ids.dedup();
@@ -198,8 +374,9 @@ pub async fn fetch_models(
                 item.get("id")
                     .or_else(|| item.get("name"))
                     .and_then(|v| v.as_str())
-                    .map(String::from)
+                    .map(clean_google_model_id)
             })
+            .filter(|id| !id.is_empty())
             .collect();
         ids.sort();
         ids.dedup();
@@ -880,5 +1057,81 @@ mod tests {
         assert!(err.contains("HTTP 502"));
         assert!(err.contains("502 Bad Gateway"));
         assert!(err.contains("nginx"));
+    }
+
+    #[tokio::test]
+    async fn detects_google_ai_studio_models_and_redacts_key() {
+        let app = Router::new().route(
+            "/v1beta/models",
+            get(|headers: axum::http::HeaderMap| async move {
+                let key = headers
+                    .get("x-goog-api-key")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                if key != "AIzaSyMockKey1234567890" {
+                    return (
+                        axum::http::StatusCode::UNAUTHORIZED,
+                        format!("Invalid key: {key}"),
+                    )
+                        .into_response();
+                }
+                Json(serde_json::json!({
+                    "models": [
+                        {
+                            "name": "models/text-embedding-004",
+                            "supportedGenerationMethods": ["embedContent"]
+                        },
+                        {
+                            "name": "models/gemini-2.0-flash",
+                            "supportedGenerationMethods": ["generateContent", "countTokens"]
+                        },
+                        {
+                            "name": "models/gemini-2.5-flash",
+                            "supportedGenerationMethods": ["generateContent"]
+                        },
+                        {
+                            "name": "models/gemini-2.5-pro",
+                            "supportedGenerationMethods": ["generateContent"]
+                        }
+                    ]
+                }))
+                .into_response()
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let endpoint = format!("http://{addr}/v1beta/models");
+        let redactor = Arc::new(SecretRedactor::new());
+
+        let models = fetch_google_ai_studio_models_from_endpoint(
+            &endpoint,
+            "AIzaSyMockKey1234567890",
+            10,
+            &redactor,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            models,
+            vec!["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+        );
+
+        let err = fetch_google_ai_studio_models_from_endpoint(
+            &endpoint,
+            "AIzaSyWrongSecretKey999",
+            10,
+            &redactor,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(!err.contains("AIzaSyWrongSecretKey999"));
+        assert!(err.contains("[REDACTED]"));
     }
 }

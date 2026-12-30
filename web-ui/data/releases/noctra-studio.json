@@ -17,7 +17,7 @@
       "releaseDate": "2026-12-30",
       "minRequirements": "Windows 10 / 11 (64-bit) with WebView2 Runtime",
       "changelogHref": "/changelog",
-      "sha256": "5A6797AA0D6DF96E01C56F621023394C2E88E829E3455B61DE59B1D103BC31E1",
+      "sha256": "106FA711528003CA68E41F770F7D711C544BA5D926DB536127565425F2CACAE8",
       "signatureInfo": "Unsigned build — verify SHA-256 checksum before running",
       "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.4-pre/NOCTRA.STUDIO_0.1.4_x64-setup.exe"
     },
@@ -31,11 +31,11 @@
       "statusLabel": "Pre-Release",
       "version": "0.1.4",
       "architecture": "x64",
-      "fileSize": "16.24 MB",
+      "fileSize": "16.26 MB",
       "releaseDate": "2026-12-30",
       "minRequirements": "Windows 10 / 11 (64-bit) with WebView2 Runtime",
       "changelogHref": "/changelog",
-      "sha256": "004C24839F8C90EA55588341796117F200FB865386B27EE09A5988B8130B826B",
+      "sha256": "19E5D180B20188A06BB81FF7B5AF5D32547A02857EA300F27421BF709F20B677",
       "signatureInfo": "Unsigned build — verify SHA-256 checksum before running",
       "downloadUrl": "https://github.com/hieuphampm/Noctra/releases/download/v0.1.4-pre/NOCTRA.STUDIO_0.1.4_x64_en-US.msi"
     },

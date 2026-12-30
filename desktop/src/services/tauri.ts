@@ -69,6 +69,10 @@ export const api = {
   testProviderConnection: (id: string) =>
     callBackend<ProviderTestResult>("test_provider_connection_cmd", { id }),
   fetchProviderModels: (id: string) => callBackend<string[]>("fetch_provider_models_cmd", { id }),
+  detectGoogleAiStudioModels: (params: {
+    apiKey?: string | null;
+    providerId?: string | null;
+  }) => callBackend<string[]>("detect_google_ai_studio_models_cmd", params),
 
   // Conversations & Chat
   listConversations: () => callBackend<Conversation[]>("list_conversations"),

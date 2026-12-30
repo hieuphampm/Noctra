@@ -1,7 +1,7 @@
 use crate::agents::{AgentRuntime, MultiAgentStepResult, MultiAgentStepSpec};
 use crate::ai::{
-    fetch_models, load_local_attachment, provider_secret_key, test_provider_connection,
-    ProviderTestResult,
+    fetch_google_ai_studio_models, fetch_models, load_local_attachment, provider_secret_key,
+    test_provider_connection, ProviderTestResult,
 };
 use crate::browser::BrowserSessionSnapshot;
 use crate::error::{AppError, AppResult};
@@ -187,6 +187,49 @@ pub async fn fetch_provider_models_cmd(
         .get_provider(&id)?
         .ok_or_else(|| AppError::NotFound("Provider not found".into()))?;
     fetch_models(&provider, &state.creds, &state.redactor).await
+}
+
+#[tauri::command]
+pub async fn detect_google_ai_studio_models_cmd(
+    state: State<'_, AppState>,
+    api_key: Option<String>,
+    provider_id: Option<String>,
+) -> AppResult<Vec<String>> {
+    let resolved_key = match api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => raw.to_string(),
+        None => {
+            let pid = provider_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AppError::Validation(
+                        "Enter a Google AI Studio API key to auto-detect models".into(),
+                    )
+                })?;
+            state
+                .creds
+                .get_secret(&provider_secret_key(pid))?
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::Validation(
+                        "No Google AI Studio API key stored for this provider".into(),
+                    )
+                })?
+        }
+    };
+
+    let models = fetch_google_ai_studio_models(&resolved_key, 20, &state.redactor).await?;
+    state.db.log_event(
+        "ai",
+        "info",
+        &format!(
+            "Auto-detected {} model(s) from Google AI Studio",
+            models.len()
+        ),
+        None,
+    );
+    Ok(models)
 }
 
 // ---- CONVERSATIONS & CHAT ----

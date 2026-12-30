@@ -23,12 +23,22 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 
+const GOOGLE_AI_STUDIO_BASE_URL =
+  "https://generativelanguage.googleapis.com/v1beta/openai";
+
+type ProviderAuthMethod = "openai" | "google_ai_studio";
+
+function isGoogleAiStudioBaseUrl(url: string): boolean {
+  return url.toLowerCase().includes("generativelanguage.googleapis.com");
+}
+
 interface ProviderPreset {
   id: string;
   name: string;
   baseUrl: string;
   modelId: string;
   tag: string;
+  method?: ProviderAuthMethod;
 }
 
 const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -38,13 +48,15 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.openai.com/v1",
     modelId: "gpt-4o-mini",
     tag: "Cloud",
+    method: "openai",
   },
   {
     id: "gemini",
     name: "Google Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    baseUrl: GOOGLE_AI_STUDIO_BASE_URL,
     modelId: "gemini-2.5-flash",
-    tag: "Cloud",
+    tag: "AI Studio",
+    method: "google_ai_studio",
   },
   {
     id: "anthropic",
@@ -167,17 +179,24 @@ export function ProvidersView() {
     null;
 
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [providerMethod, setProviderMethod] =
+    React.useState<ProviderAuthMethod>("openai");
   const [form, setForm] = React.useState<AiProviderInput>(EMPTY_FORM);
   const [headersText, setHeadersText] = React.useState("{}");
   const [discoveredModels, setDiscoveredModels] = React.useState<string[]>([]);
+  const [detectingGoogle, setDetectingGoogle] = React.useState(false);
   const [testResult, setTestResult] = React.useState<ProviderTestResult | null>(null);
   const [presetModalOpen, setPresetModalOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const lastAutoDetectedKeyRef = React.useRef<string>("");
 
   const selectProvider = (p: AiProvider) => {
     setSelectedId(p.id);
+    setProviderMethod(
+      isGoogleAiStudioBaseUrl(p.baseUrl) ? "google_ai_studio" : "openai"
+    );
     setForm({
       id: p.id,
       name: p.name,
@@ -198,22 +217,114 @@ export function ProvidersView() {
     setTestResult(null);
     setStatusMsg(null);
     setErrorMsg(null);
+    lastAutoDetectedKeyRef.current = "";
   };
 
-  const startNew = (preset?: { name: string; baseUrl: string; modelId: string }) => {
+  const startNew = (preset?: {
+    name: string;
+    baseUrl: string;
+    modelId: string;
+    method?: ProviderAuthMethod;
+  }) => {
+    const method: ProviderAuthMethod =
+      preset?.method ??
+      (preset?.baseUrl && isGoogleAiStudioBaseUrl(preset.baseUrl)
+        ? "google_ai_studio"
+        : "openai");
     setSelectedId(null);
+    setProviderMethod(method);
     setForm({
       ...EMPTY_FORM,
       name: preset?.name ?? "",
-      baseUrl: preset?.baseUrl ?? "https://api.openai.com/v1",
-      modelId: preset?.modelId ?? "gpt-4o-mini",
+      baseUrl:
+        preset?.baseUrl ??
+        (method === "google_ai_studio"
+          ? GOOGLE_AI_STUDIO_BASE_URL
+          : "https://api.openai.com/v1"),
+      modelId:
+        preset?.modelId ??
+        (method === "google_ai_studio" ? "gemini-2.5-flash" : "gpt-4o-mini"),
     });
     setHeadersText("{}");
     setDiscoveredModels([]);
     setTestResult(null);
     setStatusMsg(null);
     setErrorMsg(null);
+    lastAutoDetectedKeyRef.current = "";
   };
+
+  const switchProviderMethod = (nextMethod: ProviderAuthMethod) => {
+    setProviderMethod(nextMethod);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setDiscoveredModels([]);
+    lastAutoDetectedKeyRef.current = "";
+
+    if (nextMethod === "google_ai_studio") {
+      setForm((prev) => ({
+        ...prev,
+        name: prev.name.trim() ? prev.name : "Google AI Studio",
+        baseUrl: GOOGLE_AI_STUDIO_BASE_URL,
+        modelId:
+          !prev.modelId.trim() || prev.modelId === "gpt-4o-mini"
+            ? "gemini-2.5-flash"
+            : prev.modelId,
+      }));
+    } else {
+      setForm((prev) => ({
+        ...prev,
+        baseUrl: isGoogleAiStudioBaseUrl(prev.baseUrl)
+          ? "https://api.openai.com/v1"
+          : prev.baseUrl,
+        modelId: prev.modelId.startsWith("gemini-") ? "gpt-4o-mini" : prev.modelId,
+      }));
+    }
+  };
+
+  const handleDetectGoogleModels = React.useCallback(
+    async (explicitKey?: string) => {
+      const keyToUse = (explicitKey ?? form.apiKey ?? "").trim();
+      if (!keyToUse && !(selectedId && providers.find((p) => p.id === selectedId)?.hasApiKey)) {
+        setErrorMsg("Enter a Google AI Studio API key to auto-detect models.");
+        return;
+      }
+      setDetectingGoogle(true);
+      setErrorMsg(null);
+      try {
+        const models = await api.detectGoogleAiStudioModels({
+          apiKey: keyToUse || null,
+          providerId: keyToUse ? null : selectedId,
+        });
+        setDiscoveredModels(models);
+        if (models.length > 0) {
+          setForm((prev) => ({
+            ...prev,
+            baseUrl: GOOGLE_AI_STUDIO_BASE_URL,
+            name: prev.name.trim() ? prev.name : "Google AI Studio",
+            modelId: models.includes(prev.modelId) ? prev.modelId : models[0],
+          }));
+        }
+        setStatusMsg(`${models.length} ${t("providers.googleDetectedCount")}.`);
+      } catch (err) {
+        setErrorMsg(String(err));
+      } finally {
+        setDetectingGoogle(false);
+      }
+    },
+    [form.apiKey, providers, selectedId, t]
+  );
+
+  // Auto-detect Gemini models shortly after user pastes/types a Google AI Studio API key
+  React.useEffect(() => {
+    if (providerMethod !== "google_ai_studio" || !isTauriRuntime()) return;
+    const trimmed = (form.apiKey ?? "").trim();
+    if (trimmed.length < 20 || trimmed === lastAutoDetectedKeyRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastAutoDetectedKeyRef.current = trimmed;
+      void handleDetectGoogleModels(trimmed);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [form.apiKey, providerMethod, handleDetectGoogleModels]);
 
   const persistCurrentForm = async (): Promise<AiProvider | null> => {
     setErrorMsg(null);
@@ -384,9 +495,23 @@ export function ProvidersView() {
           <button
             onClick={() =>
               startNew({
+                name: "Google AI Studio",
+                baseUrl: GOOGLE_AI_STUDIO_BASE_URL,
+                modelId: "gemini-2.5-flash",
+                method: "google_ai_studio",
+              })
+            }
+            className="rounded-md border border-[#A78BFA]/35 bg-[#A78BFA]/10 px-2 py-1 text-[10px] font-medium text-[#A78BFA] hover:bg-[#A78BFA]/20 cursor-pointer"
+          >
+            + Google AI Studio
+          </button>
+          <button
+            onClick={() =>
+              startNew({
                 name: "Ollama (Local)",
                 baseUrl: "http://localhost:11434/v1",
                 modelId: "llama3.1",
+                method: "openai",
               })
             }
             className="rounded-md border border-[#252B3A] bg-[#121622] px-2 py-1 text-[10px] text-[#9399AA] hover:text-[#67DDF2] cursor-pointer"
@@ -399,6 +524,7 @@ export function ProvidersView() {
                 name: "LM Studio (Local)",
                 baseUrl: "http://localhost:1234/v1",
                 modelId: "local-model",
+                method: "openai",
               })
             }
             className="rounded-md border border-[#252B3A] bg-[#121622] px-2 py-1 text-[10px] text-[#9399AA] hover:text-[#67DDF2] cursor-pointer"
@@ -411,6 +537,7 @@ export function ProvidersView() {
                 name: "OpenRouter",
                 baseUrl: "https://openrouter.ai/api/v1",
                 modelId: "openai/gpt-4o-mini",
+                method: "openai",
               })
             }
             className="rounded-md border border-[#252B3A] bg-[#121622] px-2 py-1 text-[10px] text-[#9399AA] hover:text-[#A78BFA] cursor-pointer"
@@ -550,6 +677,59 @@ export function ProvidersView() {
           )}
 
           <Card className="p-5 space-y-4">
+            {/* Connection Method Selector: OpenAI-Compatible vs Google AI Studio */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-medium text-[#8F96A8]">
+                {t("providers.methodLabel")}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => switchProviderMethod("openai")}
+                  className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    providerMethod === "openai"
+                      ? "border-[#A78BFA]/60 bg-[#A78BFA]/10"
+                      : "border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F3F4F8]">
+                      {t("providers.methodOpenAi")}
+                    </span>
+                    {providerMethod === "openai" && (
+                      <Badge variant="violet">Selected</Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#8F96A8] leading-snug">
+                    {t("providers.methodOpenAiHint")}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchProviderMethod("google_ai_studio")}
+                  className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    providerMethod === "google_ai_studio"
+                      ? "border-[#67DDF2]/60 bg-[#67DDF2]/10"
+                      : "border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[#F3F4F8]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#67DDF2]" />
+                      {t("providers.methodGoogleStudio")}
+                    </span>
+                    {providerMethod === "google_ai_studio" && (
+                      <Badge variant="cyan">Auto-Detect</Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#8F96A8] leading-snug">
+                    {t("providers.methodGoogleStudioHint")}
+                  </p>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-medium text-[#9399AA] mb-1.5">
@@ -559,7 +739,11 @@ export function ProvidersView() {
                   required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="e.g., Local Ollama, OpenAI, Groq"
+                  placeholder={
+                    providerMethod === "google_ai_studio"
+                      ? "Google AI Studio"
+                      : "e.g., Local Ollama, OpenAI, Groq"
+                  }
                 />
               </div>
               <div>
@@ -570,29 +754,68 @@ export function ProvidersView() {
                   required
                   value={form.baseUrl}
                   onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-                  placeholder="https://api.openai.com/v1"
+                  placeholder={
+                    providerMethod === "google_ai_studio"
+                      ? GOOGLE_AI_STUDIO_BASE_URL
+                      : "https://api.openai.com/v1"
+                  }
                 />
+                {providerMethod === "google_ai_studio" && (
+                  <p className="mt-1 text-[10px] text-[#67DDF2]/85">
+                    {t("providers.googleEndpointAuto")}
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-medium text-[#9399AA] mb-1.5">
-                  {t("providers.apiKey")}
+                  {providerMethod === "google_ai_studio"
+                    ? t("providers.googleApiKeyLabel")
+                    : t("providers.apiKey")}
                 </label>
-                <div className="relative">
-                  <Input
-                    type="password"
-                    className="pr-8"
-                    value={form.apiKey ?? ""}
-                    onChange={(e) => setForm({ ...form, apiKey: e.target.value, clearApiKey: false })}
-                    placeholder={
-                      activeProvider?.hasApiKey
-                        ? "Stored securely in OS Keychain (enter to replace)"
-                        : "Enter API key (optional for local Ollama)"
-                    }
-                  />
-                  <KeyRound className="h-3.5 w-3.5 text-[#9399AA] pointer-events-none absolute right-2.5 top-2.5" />
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Input
+                      type="password"
+                      className="pr-8"
+                      value={form.apiKey ?? ""}
+                      onChange={(e) =>
+                        setForm({ ...form, apiKey: e.target.value, clearApiKey: false })
+                      }
+                      placeholder={
+                        activeProvider?.hasApiKey
+                          ? "Stored securely in OS Keychain (enter to replace)"
+                          : providerMethod === "google_ai_studio"
+                          ? t("providers.googleApiKeyPlaceholder")
+                          : "Enter API key (optional for local Ollama)"
+                      }
+                    />
+                    <KeyRound className="h-3.5 w-3.5 text-[#9399AA] pointer-events-none absolute right-2.5 top-2.5" />
+                  </div>
+                  {providerMethod === "google_ai_studio" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="cyan"
+                      disabled={
+                        detectingGoogle ||
+                        (!(form.apiKey ?? "").trim() && !activeProvider?.hasApiKey)
+                      }
+                      onClick={() => void handleDetectGoogleModels()}
+                      className="shrink-0"
+                    >
+                      {detectingGoogle ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      {detectingGoogle
+                        ? t("providers.detectingModels")
+                        : t("providers.detectModelsBtn")}
+                    </Button>
+                  )}
                 </div>
                 {activeProvider?.hasApiKey && (
                   <button
@@ -610,26 +833,32 @@ export function ProvidersView() {
                   <label className="text-[11px] font-medium text-[#9399AA]">
                     {t("providers.modelId")}
                   </label>
-                  {form.name.trim() && form.baseUrl.trim() && (
-                    <button
-                      type="button"
-                      onClick={handleFetchModels}
-                      className="text-[10px] text-[#67DDF2] hover:underline cursor-pointer"
-                    >
-                      {t("providers.fetchModels")}
-                    </button>
-                  )}
+                  {providerMethod === "openai" &&
+                    form.name.trim() &&
+                    form.baseUrl.trim() && (
+                      <button
+                        type="button"
+                        onClick={handleFetchModels}
+                        className="text-[10px] text-[#67DDF2] hover:underline cursor-pointer"
+                      >
+                        {t("providers.fetchModels")}
+                      </button>
+                    )}
                 </div>
                 <Input
                   value={form.modelId}
                   onChange={(e) => setForm({ ...form, modelId: e.target.value })}
-                  placeholder="gpt-4o-mini, llama3.1, claude-3-5..."
+                  placeholder={
+                    providerMethod === "google_ai_studio"
+                      ? "gemini-2.5-flash, gemini-2.5-pro..."
+                      : "gpt-4o-mini, llama3.1, claude-3-5..."
+                  }
                 />
                 {discoveredModels.length > 0 && (
                   <select
                     value={form.modelId}
                     onChange={(e) => setForm({ ...form, modelId: e.target.value })}
-                    className="mt-2 h-8 w-full rounded-lg border border-[#252B3A] bg-[#090B10] px-2.5 text-xs text-[#67DDF2]"
+                    className="mt-2 h-8 w-full rounded-lg border border-white/[0.08] bg-[#0B0E15] px-2.5 text-xs text-[#67DDF2]"
                   >
                     {discoveredModels.map((m) => (
                       <option key={m} value={m}>
@@ -782,6 +1011,7 @@ export function ProvidersView() {
                       name: preset.id === "custom" ? "" : preset.name,
                       baseUrl: preset.baseUrl,
                       modelId: preset.modelId,
+                      method: preset.method,
                     });
                     setPresetModalOpen(false);
                   }}
