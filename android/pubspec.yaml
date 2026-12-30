@@ -50,7 +50,7 @@ dependencies:
   local_auth: ^3.0.2
   connectivity_plus: ^7.3.2
   share_plus: ^13.3.1
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   path: ^1.9.1
   uuid: ^4.6.0
   intl: ^0.20.3
